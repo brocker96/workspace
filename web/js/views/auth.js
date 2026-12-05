@@ -1,0 +1,160 @@
+/* Workspace — первая установка и вход */
+(function () {
+  'use strict';
+  const W = window.W;
+  const { h, icon, api } = W;
+
+  function shell(card, wide) {
+    return h('div.auth', h('div.auth-card.glass' + (wide ? '.wide' : ''), card));
+  }
+  function errBox() { return h('div.error-box', { role: 'alert' }); }
+  function busy(btn, on, label) {
+    btn.disabled = on;
+    if (on) { btn.dataset.label = btn.textContent; btn.textContent = label || 'Секунду…'; } else if (btn.dataset.label) btn.textContent = btn.dataset.label;
+  }
+  function qrNode(text) {
+    const box = h('div.qr');
+    if (window.qrcode) {
+      const q = window.qrcode(0, 'M');
+      q.addData(text);
+      q.make();
+      box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    }
+    return box;
+  }
+  function codeInput() {
+    return h('input.input.code', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', placeholder: '000000', pattern: '[0-9]*',
+      oninput: (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); } });
+  }
+  function recoveryView(codes, onDone, doneLabel) {
+    const text = 'Workspace — коды восстановления\nКаждый код работает один раз вместо кода 2FA.\n\n' + codes.join('\n') + '\n';
+    let saved = false;
+    const go = h('button.btn.primary.lg.block', { type: 'button', disabled: true, onclick: onDone }, doneLabel || 'Я сохранил коды — войти');
+    const mark = () => { saved = true; go.disabled = false; };
+    return [
+      h('div.auth-head', W.logo(true, ''), h('h1', 'Коды восстановления'), h('p', 'Если потеряешь телефон с аутентификатором — войдёшь по одному из этих кодов. Сохрани их вне этого сервера.')),
+      h('div.auth-form',
+        h('div.codes.num', codes.map((c) => h('span', c))),
+        h('div.row', h('button.btn.grow', { type: 'button', onclick: () => { W.copy(codes.join('\n'), 'Коды скопированы'); mark(); } }, icon('copy'), 'Скопировать'),
+          h('button.btn.grow', { type: 'button', onclick: () => { W.download('workspace-recovery-codes.txt', text); mark(); } }, icon('download'), 'Скачать')),
+        go),
+    ];
+  }
+
+  /* ---------- установка ---------- */
+  W.views.setup = function () {
+    const root = h('div');
+    const S = { step: 1, token: W.query().get('token') || '' };
+    const steps = () => h('div.steps', [1, 2, 3].map((i) => h('i' + (i <= S.step ? '.on' : ''))));
+    function render(...nodes) { W.clear(root).appendChild(shell([steps(), ...nodes])); }
+
+    function step1() {
+      S.step = 1;
+      const err = errBox();
+      const token = h('input.input.mono', { value: S.token, placeholder: 'ключ из вывода install.sh', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
+      const user = h('input.input', { placeholder: 'например, brocker', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off' });
+      const pw = W.passwordInput({ autocomplete: 'new-password', placeholder: 'минимум 12 символов' });
+      const pw2 = W.passwordInput({ autocomplete: 'new-password', placeholder: 'ещё раз' });
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Дальше');
+      const form = h('form.auth-form', { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        if (pw.input.value !== pw2.input.value) { err.textContent = 'Пароли не совпадают'; return; }
+        busy(btn, true);
+        try {
+          const r = await api.post('setup/start', { token: token.value.trim(), username: user.value.trim(), password: pw.input.value });
+          S.token = token.value.trim(); S.ticket = r.ticket; S.secret = r.secret; S.uri = r.uri; S.username = user.value.trim();
+          step2();
+        } catch (e2) { err.textContent = e2.message; busy(btn, false); }
+      } },
+        h('label.field', h('span', 'Ключ установки'), token),
+        h('label.field', h('span', 'Логин'), user),
+        h('label.field', h('span', 'Пароль'), pw),
+        h('label.field', h('span', 'Повтори пароль'), pw2),
+        err, btn);
+      render(h('div.auth-head', W.logo(true, ''), h('h1', 'Добро пожаловать'), h('p', 'Создадим владельца Workspace. Аккаунт будет один — твой.')), form);
+      (S.token ? user : token).focus();
+    }
+    function step2() {
+      S.step = 2;
+      const err = errBox();
+      const code = codeInput();
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Подтвердить');
+      const form = h('form.auth-form', { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = ''; busy(btn, true);
+        try { const r = await api.post('setup/finish', { ticket: S.ticket, code: code.value }); step3(r.recovery); }
+        catch (e2) { err.textContent = e2.message; busy(btn, false); code.select(); }
+      } },
+        qrNode(S.uri),
+        h('div.secret', h('span', S.secret.replace(/(.{4})/g, '$1 ').trim()), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ключ', onclick: () => W.copy(S.secret, 'Ключ скопирован') }, icon('copy'))),
+        W.isPhone() ? h('a.btn.block', { href: S.uri }, icon('phone'), 'Открыть в приложении') : null,
+        h('label.field', h('span', 'Код из приложения'), code),
+        err, btn);
+      render(h('div.auth-head', h('h1', 'Двухфакторная защита'), h('p', 'Отсканируй QR в Google Authenticator, Aegis, 2FAS или Bitwarden и введи 6 цифр.')), form);
+      code.focus();
+    }
+    function step3(codes) {
+      S.step = 3;
+      localStorage.setItem('ws:lastUser', S.username);
+      render(...recoveryView(codes, () => { location.hash = '#/'; W.boot(); }));
+    }
+    step1();
+    return { el: root, chrome: false };
+  };
+
+  /* ---------- вход ---------- */
+  W.views.login = function () {
+    const root = h('div');
+    let ticket = null;
+    function stepPassword() {
+      const err = errBox();
+      const user = h('input.input', { placeholder: 'логин', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off', value: localStorage.getItem('ws:lastUser') || '' });
+      const pw = W.passwordInput({ placeholder: 'пароль' });
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Войти');
+      const form = h('form.auth-form', { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = ''; busy(btn, true);
+        try { const r = await api.post('login', { username: user.value.trim(), password: pw.input.value }); ticket = r.ticket; localStorage.setItem('ws:lastUser', user.value.trim()); stepCode(); }
+        catch (e2) { err.textContent = e2.message; busy(btn, false); pw.input.select(); }
+      } },
+        h('label.field', h('span', 'Логин'), user),
+        h('label.field', h('span', 'Пароль'), pw),
+        err, btn);
+      W.clear(root).appendChild(shell([
+        h('div.auth-head', W.logo(true, ''), h('h1', 'Workspace'), h('p', 'Личное рабочее пространство')),
+        form,
+        h('div.auth-foot', icon('shieldCheck'), 'Защищено 2FA · о каждом входе узнаёт Telegram'),
+      ]));
+      (user.value ? pw.input : user).focus();
+    }
+    function stepCode() {
+      const err = errBox();
+      let recovery = false;
+      const code = codeInput();
+      const rec = h('input.input.mono', { placeholder: 'xxxxx-xxxxx', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', hidden: true });
+      const toggle = h('button.btn.ghost.sm', { type: 'button', onclick: () => { recovery = !recovery; code.hidden = recovery; rec.hidden = !recovery; toggle.textContent = recovery ? 'Ввести код из приложения' : 'Нет телефона? Код восстановления'; (recovery ? rec : code).focus(); } }, 'Нет телефона? Код восстановления');
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Подтвердить');
+      const submit = async () => {
+        err.textContent = ''; busy(btn, true);
+        try {
+          const r = await api.post('login/code', { ticket, code: recovery ? rec.value : code.value });
+          if (r.recoveryUsed) W.toast('Вход по коду восстановления. Осталось кодов: ' + r.recoveryLeft, r.recoveryLeft < 3 ? 'bad' : 'ok');
+          W.boot();
+        } catch (e2) {
+          err.textContent = e2.message; busy(btn, false);
+          if (/войди заново|Время вышло/.test(e2.message)) setTimeout(stepPassword, 1200); else (recovery ? rec : code).select();
+        }
+      };
+      code.addEventListener('input', () => { if (code.value.length === 6) submit(); });
+      const form = h('form.auth-form', { onsubmit: (e) => { e.preventDefault(); submit(); } }, code, rec, err, btn, h('div.row', { style: { justifyContent: 'center' } }, toggle));
+      W.clear(root).appendChild(shell([
+        h('div.auth-head', W.logo(true, ''), h('h1', 'Код подтверждения'), h('p', '6 цифр из приложения-аутентификатора')),
+        form,
+        h('div.auth-foot', h('button.btn.ghost.sm', { type: 'button', onclick: stepPassword }, icon('left'), 'Другой аккаунт')),
+      ]));
+      code.focus();
+    }
+    stepPassword();
+    return { el: root, chrome: false };
+  };
+  W.recoveryView = recoveryView;
+  W.codeInput = codeInput;
+})();
