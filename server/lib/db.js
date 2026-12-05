@@ -78,6 +78,15 @@ const MIGRATIONS = [
    );
    CREATE INDEX alerts_ts ON alerts(ts);
    CREATE INDEX alerts_open ON alerts(key, resolved);`,
+  // #2 — этап 3: хранилище паролей. Сервер хранит только шифротекст.
+  `CREATE TABLE vault_items (
+     id TEXT PRIMARY KEY,
+     data TEXT NOT NULL,               -- {"iv","ct"} — AES-GCM, ключ знает только браузер
+     rev INTEGER NOT NULL DEFAULT 1,
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL,
+     deleted INTEGER                   -- NULL — не в корзине
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

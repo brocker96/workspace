@@ -120,6 +120,7 @@
   addEventListener('hashchange', render);
 
   async function logout() {
+    if (W.vaultLock) W.vaultLock(true);
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
     W.user = null; shell = null;
     location.hash = '#/';
@@ -128,6 +129,7 @@
   W.logout = logout;
   W.onAuthLost = () => {
     if (!W.user) return;
+    if (W.vaultLock) W.vaultLock(true);
     W.user = null; shell = null;
     W.toast('Сессия закончилась — войди снова', 'bad');
     render();
@@ -157,6 +159,7 @@
     [['http', 'Добавить сайт'], ['tcp', 'Добавить порт'], ['service', 'Добавить сервис'], ['heartbeat', 'Добавить heartbeat для cron']]
       .forEach(([k, l]) => list.push({ group: 'Мониторинг', icon: 'plus', label: l, run: () => W.addCheck(k) }));
     list.push({ group: 'Мониторинг', icon: 'send', label: 'Отправить сводку в Telegram', run: () => api.post('monitor/summary/send').then(() => W.toast('Сводка отправлена', 'ok'), (e) => W.toast(e.message, 'bad')) });
+    if (W.vaultCommands) list.push(...W.vaultCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
     list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
@@ -184,7 +187,7 @@
     function close() { wrap.remove(); document.removeEventListener('keydown', key, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); }
     function draw() {
       const q = input.value.trim().toLowerCase();
-      items = all.map((c) => ({ c, s: score(q, c.label + ' ' + c.group) })).filter((x) => x.s > 0).sort((a, b) => (q ? b.s - a.s : 0)).map((x) => x.c);
+      items = all.filter((c) => q || !c.searchOnly).map((c) => ({ c, s: score(q, c.label + ' ' + c.group + (c.searchOnly && c.hint ? ' ' + c.hint : '')) })).filter((x) => x.s > 0).sort((a, b) => (q ? b.s - a.s : 0)).map((x) => x.c);
       sel = Math.min(sel, Math.max(0, items.length - 1));
       W.clear(list);
       if (!items.length) { list.append(h('div.pal-empty', 'Ничего не нашлось')); return; }
@@ -192,7 +195,7 @@
       items.forEach((c, i) => {
         if (!q && c.group !== g) { g = c.group; list.append(h('div.pal-group', g)); }
         list.append(h('div.pal-item' + (i === sel ? '.on' : ''), { role: 'option', onmousemove: () => { if (sel !== i) { sel = i; draw(); } }, onclick: () => run(i) },
-          icon(c.icon), h('span.grow', c.label), c.hint ? h('span.badge', c.hint) : null));
+          icon(c.icon), h('span.grow', c.label), c.hint ? h('span.badge' + (c.searchOnly ? '.pal-hint' : ''), c.hint) : null));
       });
       const on = list.querySelector('.pal-item.on');
       if (on) on.scrollIntoView({ block: 'nearest' });

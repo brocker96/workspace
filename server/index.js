@@ -5,12 +5,14 @@ import { router, json, readJson, parseCookies, clientIp, securityHeaders, serveS
 import { sessionFromToken, cookieName, setupToken, hasOwner } from './lib/auth.js';
 import { registerApi } from './routes/api.js';
 import { registerMonitor } from './routes/monitor.js';
+import { registerVault } from './routes/vault.js';
 import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 
 const r = router();
 registerApi(r);
 registerMonitor(r);
+registerVault(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
