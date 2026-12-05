@@ -12,6 +12,8 @@ Environment=NODE_ENV=production
 Environment=WS_CONFIG=/etc/workspace/config.env
 ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/workspace/server/index.js
 Restart=always
+# чтение системного журнала: SSH-входы и логи сервисов для мониторинга
+SupplementaryGroups=systemd-journal
 RestartSec=3
 
 # Песочница systemd: сервис видит только свои папки

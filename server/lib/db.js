@@ -36,6 +36,48 @@ const MIGRATIONS = [
    );
    CREATE INDEX events_ts ON events(ts);
    CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);`,
+  // этап 2 — мониторинг
+  `CREATE TABLE metrics (
+     ts INTEGER PRIMARY KEY,           -- начало минуты, мс
+     cpu REAL, mem REAL, swap REAL, load REAL,
+     disk_used INTEGER, disk_total INTEGER,
+     rx REAL, tx REAL                  -- байт/с, среднее за минуту
+   );
+   CREATE TABLE checks (
+     id INTEGER PRIMARY KEY,
+     kind TEXT NOT NULL,               -- http | tcp | service | heartbeat
+     name TEXT NOT NULL,
+     target TEXT NOT NULL,             -- URL, host:port, имя юнита или токен heartbeat
+     cfg TEXT NOT NULL DEFAULT '{}',
+     interval INTEGER NOT NULL DEFAULT 60,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     muted_until INTEGER NOT NULL DEFAULT 0,
+     state TEXT NOT NULL DEFAULT 'pending',   -- pending | up | down
+     since INTEGER,
+     fails INTEGER NOT NULL DEFAULT 0,
+     last_ts INTEGER, last_ms INTEGER, last_error TEXT,
+     next_ts INTEGER NOT NULL DEFAULT 0,
+     ssl_expires INTEGER, ssl_ts INTEGER,
+     meta TEXT NOT NULL DEFAULT '{}',
+     created INTEGER NOT NULL
+   );
+   CREATE TABLE check_results (
+     check_id INTEGER NOT NULL REFERENCES checks(id) ON DELETE CASCADE,
+     ts INTEGER NOT NULL, ok INTEGER NOT NULL, ms INTEGER
+   );
+   CREATE INDEX check_results_i ON check_results(check_id, ts);
+   CREATE TABLE alerts (
+     id INTEGER PRIMARY KEY,
+     key TEXT NOT NULL,                -- check:5, sys:cpu, ssl:5, ssh:brute…
+     level TEXT NOT NULL,              -- crit | warn | info
+     title TEXT NOT NULL,
+     text TEXT,
+     check_id INTEGER,
+     ts INTEGER NOT NULL,
+     resolved INTEGER                  -- NULL — открыт
+   );
+   CREATE INDEX alerts_ts ON alerts(ts);
+   CREATE INDEX alerts_open ON alerts(key, resolved);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

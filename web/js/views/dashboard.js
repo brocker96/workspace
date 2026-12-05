@@ -31,8 +31,16 @@
 
     /* --- сервер --- */
     const hostLine = h('span.ellipsis');
+    const chkBadge = h('a.badge', { href: '#/m/monitor/checks', hidden: true });
+    api.get('monitor/status').then((st) => {
+      const c = st.checks;
+      chkBadge.hidden = false;
+      if (!c.total) { chkBadge.textContent = '+ проверка сайта'; chkBadge.href = '#/m/monitor/checks'; return; }
+      chkBadge.className = 'badge ' + (c.down ? 'bad' : 'ok');
+      chkBadge.textContent = c.down ? 'упало: ' + c.down + ' из ' + c.total : 'проверки: ' + c.up + '/' + (c.total - c.paused) + ' ✓';
+    }).catch(() => {});
     page.appendChild(h('div.section-title', 'Сервер'));
-    const head = h('div.card-head', h('div.card-title', h('span.dot'), hostLine), h('div.spacer'), h('a.btn.ghost.sm.hide-m', { href: '#/m/monitor' }, 'Мониторинг', icon('right')));
+    const head = h('div.card-head', h('div.card-title', h('span.dot'), hostLine), h('div.spacer'), chkBadge, h('a.btn.ghost.sm.hide-m', { href: '#/m/monitor' }, 'Мониторинг', icon('right')));
     const cpu = metricCard('cpu', 'Процессор');
     const mem = metricCard('memory', 'Память');
     const disk = metricCard('disk', 'Диск');
@@ -85,7 +93,7 @@
             h('div.li', h('div.li-ic', icon('monitor')), h('div.li-main', h('b', 'Активные сессии'), h('span', 'Устройства, где ты вошёл')), h('div.li-side.keep', sessCount)))),
         h('div.glass.card', h('div.card-head', h('div.card-title', icon('send'), 'Telegram')), tgBody))));
 
-    const EV = { login: ['Вход', 'logout'], setup: ['Workspace настроен', 'sparkles'], 'password-changed': ['Пароль изменён', 'key'], 'recovery-used': ['Вход по коду восстановления', 'alert'], 'recovery-regenerated': ['Новые коды восстановления', 'refresh'], 'session-revoked': ['Сессия закрыта', 'x'], 'telegram-chats': ['Изменены чаты Telegram', 'send'] };
+    const EV = { login: ['Вход', 'logout'], setup: ['Workspace настроен', 'sparkles'], 'password-changed': ['Пароль изменён', 'key'], 'recovery-used': ['Вход по коду восстановления', 'alert'], 'recovery-regenerated': ['Новые коды восстановления', 'refresh'], 'session-revoked': ['Сессия закрыта', 'x'], 'telegram-chats': ['Изменены чаты Telegram', 'send'], 'check-created': ['Добавлена проверка', 'plus'], 'check-deleted': ['Удалена проверка', 'trash'], 'service-restart': ['Перезапуск сервиса', 'zap'], 'monitor-settings': ['Изменены правила мониторинга', 'settings'], 'telegram-stranger': ['Чужой написал боту', 'user'] };
     api.get('me/events').then((r) => {
       W.clear(secList);
       const list = r.events.slice(0, 6);

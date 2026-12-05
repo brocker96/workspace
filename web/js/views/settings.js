@@ -11,7 +11,7 @@
     ['log', 'Журнал', 'clock'],
     ['about', 'О системе', 'info'],
   ];
-  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход' };
+  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход', 'check-created': 'Добавлена проверка', 'check-deleted': 'Удалена проверка', 'service-restart': 'Перезапуск сервиса', 'monitor-settings': 'Изменены правила мониторинга', 'telegram-stranger': 'Чужой написал боту' };
 
   function card(title, ic, text, ...body) {
     return h('div.s-card.glass', h('h3', icon(ic), title), text ? h('p', text) : null, body);
@@ -123,14 +123,14 @@
       card('Бот', 'send', null, status,
         h('div.code-box', { style: { marginTop: '6px' } }, '# /etc/workspace/config.env\nTELEGRAM_BOT_TOKEN=123456:ABC…\n\nsudo systemctl restart workspace'),
         h('p.muted.small', { style: { margin: '10px 0 0' } }, 'Токен хранится только на сервере. Не отправляй его никому, в том числе в чаты.')),
-      card('Кому писать', 'user', 'Бот отвечает и шлёт оповещения только этим chat ID. Свой ID подскажет @userinfobot; сначала напиши своему боту /start.',
+      card('Кому писать', 'user', 'Бот отвечает и шлёт оповещения только этим chat ID. Как узнать свой: напиши своему боту /start — он пришлёт твой chat ID.',
         rows,
         h('div.row', { style: { marginTop: '12px', flexWrap: 'wrap' } },
           h('button.btn.ghost', { type: 'button', onclick: () => rows.append(row({})) }, icon('plus'), 'Добавить'),
           h('div.spacer'), test, save),
         err),
       card('Что приходит уже сейчас', 'bell', null, h('div.list',
-        [['logout', 'Каждый вход', 'Устройство, IP и время'], ['alert', 'Неудачные попытки', 'Неверный пароль или код'], ['key', 'Смена пароля', 'И сколько сессий закрыто'], ['activity', 'Мониторинг', 'Этап 2: сервер, сайты, сервисы — с кнопками']]
+        [['logout', 'Каждый вход', 'Устройство, IP и время'], ['alert', 'Неудачные попытки', 'Неверный пароль или код'], ['key', 'Смена пароля', 'И сколько сессий закрыто'], ['activity', 'Мониторинг', 'Сервер, сайты, сервисы, SSH — с кнопками и вечерней сводкой']]
           .map(([ic, b, s]) => h('div.li', h('div.li-ic', icon(ic)), h('div.li-main', h('b', b), h('span', s)))))),
     ];
   }

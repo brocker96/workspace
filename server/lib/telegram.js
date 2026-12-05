@@ -4,28 +4,43 @@ import { getSetting } from './db.js';
 
 export const telegramReady = () => !!config.telegramToken;
 export const telegramChats = () => (getSetting('telegram.chats', []) || []).filter((c) => c && c.id);
+export const isAllowedChat = (id) => telegramChats().some((c) => String(c.id) === String(id));
 
-async function call(method, body) {
+/** Вызов Bot API. timeout — в мс (для долгого опроса getUpdates больше). */
+export async function call(method, body = {}, timeout = 10000) {
   if (!config.telegramToken) throw new Error('Токен бота не задан в конфиге сервера');
-  const r = await fetch('https://api.telegram.org/bot' + config.telegramToken + '/' + method, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+  const r = await fetch(config.telegramApi + '/bot' + config.telegramToken + '/' + method, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
   });
   const j = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error(j.description || 'Telegram ответил ошибкой ' + r.status);
+  if (!j.ok) { const e = new Error(j.description || 'Telegram ответил ошибкой ' + r.status); e.code = j.error_code || r.status; e.retryAfter = j.parameters && j.parameters.retry_after; throw e; }
   return j.result;
 }
-const escHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-/** Отправить всем разрешённым чатам. text — HTML (экранируй данные через tg.esc) */
+/** buttons: [[{text, data} | {text, url}]] → inline_keyboard */
+export function keyboard(buttons) {
+  if (!buttons || !buttons.length) return undefined;
+  const rows = buttons.map((row) => row.filter(Boolean).map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: String(b.data).slice(0, 64) }))).filter((r) => r.length);
+  return rows.length ? { inline_keyboard: rows } : undefined;
+}
+
+/** Отправить одному чату. text — HTML (данные экранируй через tg.esc). */
+export function send(chatId, text, { buttons, silent = false } = {}) {
+  return call('sendMessage', { chat_id: chatId, text: String(text).slice(0, 4096), parse_mode: 'HTML', disable_web_page_preview: true, disable_notification: silent, reply_markup: keyboard(buttons) });
+}
+
+/** Отправить всем разрешённым чатам. */
 export async function notify(text, opts = {}) {
   if (!telegramReady()) return { sent: 0 };
   const chats = opts.chats || telegramChats();
   let sent = 0;
   const errors = [];
   for (const c of chats) {
-    try { await call('sendMessage', { chat_id: c.id, text, parse_mode: 'HTML', disable_web_page_preview: true }); sent++; }
+    try { await send(c.id, text, opts); sent++; }
     catch (e) { errors.push(c.id + ': ' + e.message); }
   }
+  if (errors.length) console.error('Telegram: ' + errors.join('; '));
   return { sent, errors };
 }
 export async function botInfo() {
