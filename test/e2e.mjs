@@ -80,6 +80,16 @@ await page.locator('.chart svg').first().waitFor();
 ok(await page.locator('.chart-card').count() === 4, 'мониторинг: 4 графика');
 await page.locator('.ptable tbody tr').first().waitFor();
 ok(true, 'мониторинг: таблица процессов');
+{
+  const st = await page.evaluate(async () => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise((r) => setTimeout(r, 150));
+    const r = { y: scrollY, side: document.querySelector('.side').getBoundingClientRect().top, top: document.querySelector('.topbar').getBoundingClientRect().top };
+    window.scrollTo(0, 0);
+    return r;
+  });
+  ok(st.y > 100 && Math.abs(st.side) < 1 && Math.abs(st.top) < 1, 'меню и шапка стоят на месте при прокрутке (' + JSON.stringify(st) + ')');
+}
 await page.locator('.chart').first().hover({ position: { x: 200, y: 60 } });
 ok(await page.locator('.chart.hover .chart-tip').first().isVisible(), 'подсказка графика при наведении');
 await shot(page, 'm1-overview');
