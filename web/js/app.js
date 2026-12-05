@@ -17,7 +17,7 @@
     if (!W.user) return W.state.setup ? ['setup'] : ['login'];
     if (!parts.length) return ['home'];
     if (parts[0] === 'settings') return ['settings', parts[1]];
-    if (parts[0] === 'm' && parts[1]) return ['module', parts[1]];
+    if (parts[0] === 'm' && parts[1]) return ['module', parts[1], parts[2]];
     if (parts[0] === 'setup' || parts[0] === 'login') return ['home'];
     return ['notFound'];
   }
@@ -80,6 +80,7 @@
     const onScroll = () => topbar.classList.toggle('scrolled', scrollY > 4);
     addEventListener('scroll', onScroll, { passive: true });
     shell = { main, view: main.querySelector('.view'), title, mTitle, side, tabs };
+    if (W.refreshMonitorBadge) W.refreshMonitorBadge();
   }
   function moreSheet() {
     const body = h('div.tiles', { style: { gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px' } },
@@ -100,7 +101,7 @@
     document.querySelectorAll('.menu, .pal-wrap').forEach((m) => m.remove());
     if (current && current.destroy) current.destroy();
     const route = resolve();
-    const view = (W.views[route[0]] || W.views.notFound)(route[1]);
+    const view = (W.views[route[0]] || W.views.notFound)(route[1], route[2]);
     current = view;
     if (view.chrome === false) {
       shell = null;
@@ -151,6 +152,11 @@
     W.MODULES.forEach((m) => list.push({ group: 'Разделы', icon: m.icon, label: m.title, hint: m.ready ? '' : 'этап ' + m.stage, run: () => W.go(W.modHash(m)) }));
     [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor'], ['telegram', 'Telegram: chat ID и проверка', 'send'], ['log', 'Журнал безопасности', 'clock'], ['about', 'О системе', 'info']]
       .forEach(([t, l, ic]) => list.push({ group: 'Настройки', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
+    [['overview', 'Мониторинг: графики сервера', 'activity'], ['checks', 'Мониторинг: проверки', 'globe'], ['alerts', 'Мониторинг: инциденты', 'bell'], ['rules', 'Мониторинг: правила и тихие часы', 'settings']]
+      .forEach(([t, l, ic]) => list.push({ group: 'Мониторинг', icon: ic, label: l, run: () => W.go('#/m/monitor/' + t) }));
+    [['http', 'Добавить сайт'], ['tcp', 'Добавить порт'], ['service', 'Добавить сервис'], ['heartbeat', 'Добавить heartbeat для cron']]
+      .forEach(([k, l]) => list.push({ group: 'Мониторинг', icon: 'plus', label: l, run: () => W.addCheck(k) }));
+    list.push({ group: 'Мониторинг', icon: 'send', label: 'Отправить сводку в Telegram', run: () => api.post('monitor/summary/send').then(() => W.toast('Сводка отправлена', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
     list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });

@@ -4,15 +4,26 @@ import { config } from './lib/config.js';
 import { router, json, readJson, parseCookies, clientIp, securityHeaders, serveStatic, HttpError } from './lib/http.js';
 import { sessionFromToken, cookieName, setupToken, hasOwner } from './lib/auth.js';
 import { registerApi } from './routes/api.js';
+import { registerMonitor } from './routes/monitor.js';
+import { startMonitor, heartbeat } from './lib/monitor.js';
+import { startBot } from './lib/bot.js';
 
 const r = router();
 registerApi(r);
+registerMonitor(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
+    // heartbeat от cron-задач: GET/POST/HEAD /hb/<токен>, без входа и cookie
+    if (p.startsWith('/hb/')) {
+      const okHb = /^\/hb\/[\w-]{10,64}$/.test(p) && heartbeat(p.slice(4));
+      req.resume();
+      res.writeHead(okHb ? 200 : 404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(okHb ? 'OK\n' : 'Unknown\n');
+    }
     if (p.startsWith('/api/')) {
       const m = r.match(req.method, p);
       if (!m) return json(res, 404, { error: 'Нет такого метода API' });
@@ -42,6 +53,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(config.port, config.host, () => {
+  startMonitor();
+  startBot();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {

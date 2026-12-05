@@ -1,0 +1,9 @@
+// Workspace: разрешает сервису только ПЕРЕЗАПУСК systemd-юнитов — для кнопки «Перезапустить»
+// в мониторинге и в Telegram. Остановить, включить или выключить юнит нельзя; системные юниты не трогаем.
+polkit.addRule(function (action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "workspace") return;
+  if (action.lookup("verb") !== "restart") return;
+  var unit = action.lookup("unit") || "";
+  var deny = /^(workspace|ssh|sshd|systemd-.*|dbus|dbus-broker|polkit|caddy)(\.service)?$/;
+  if (!deny.test(unit)) return polkit.Result.YES;
+});

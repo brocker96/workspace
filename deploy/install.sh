@@ -100,6 +100,16 @@ fi
 chown root:workspace "$CONF"; chmod 0640 "$CONF"
 PORT=$(grep -E '^WS_PORT=' "$CONF" | cut -d= -f2 || true); PORT=${PORT:-8787}
 
+step "Права для мониторинга"
+# журнал: группа systemd-journal выдаётся через SupplementaryGroups в юните
+if [ -d /etc/polkit-1/rules.d ] || apt-get install -y -qq polkitd >/dev/null 2>&1; then
+  install -d /etc/polkit-1/rules.d
+  install -m 0644 "$APP_DIR/deploy/50-workspace.rules" /etc/polkit-1/rules.d/50-workspace.rules
+  ok "кнопка «Перезапустить сервис» (только restart, кроме системных юнитов)"
+else
+  ok "${c_dim}polkit не найден — перезапуск сервисов из Workspace будет недоступен${c_0}"
+fi
+
 step "Сервис systemd"
 install -m 0644 "$APP_DIR/deploy/workspace.service" /etc/systemd/system/workspace.service
 systemctl daemon-reload

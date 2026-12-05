@@ -4,9 +4,10 @@
   const W = window.W;
   const { h, icon } = W;
 
-  W.views.module = function (id) {
+  W.views.module = function (id, sub) {
     const m = W.mod(id);
     if (!m) return W.views.notFound();
+    if (W.modViews && W.modViews[id]) return W.modViews[id](sub);
     const page = h('div.page');
     const st = W.STAGES.find((s) => s.n === m.stage);
     page.appendChild(h('div.mod-hero.glass',

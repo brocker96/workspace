@@ -43,6 +43,8 @@ export const config = {
   sessionIdleDays: +get('WS_SESSION_IDLE_DAYS', 7),
   sessionMaxDays: +get('WS_SESSION_MAX_DAYS', 30),
   telegramToken: get('TELEGRAM_BOT_TOKEN', ''),
+  // адрес Bot API (для своего локального Bot API сервера или тестов)
+  telegramApi: get('TELEGRAM_API', 'https://api.telegram.org').replace(/\/+$/, ''),
   trustProxy: bool(get('WS_TRUST_PROXY', domain ? 'true' : 'false')),
   dev: bool(get('WS_DEV', 'false')),
 };
