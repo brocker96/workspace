@@ -1,0 +1,34 @@
+[Unit]
+Description=Workspace — личное рабочее пространство
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=workspace
+Group=workspace
+WorkingDirectory=/opt/workspace
+Environment=NODE_ENV=production
+Environment=WS_CONFIG=/etc/workspace/config.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/workspace/server/index.js
+Restart=always
+RestartSec=3
+
+# Песочница systemd: сервис видит только свои папки
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/workspace
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

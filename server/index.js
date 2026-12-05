@@ -1,0 +1,53 @@
+// Workspace — сервер. Запуск: node server/index.js
+import http from 'node:http';
+import { config } from './lib/config.js';
+import { router, json, readJson, parseCookies, clientIp, securityHeaders, serveStatic, HttpError } from './lib/http.js';
+import { sessionFromToken, cookieName, setupToken, hasOwner } from './lib/auth.js';
+import { registerApi } from './routes/api.js';
+
+const r = router();
+registerApi(r);
+
+const server = http.createServer(async (req, res) => {
+  securityHeaders(res);
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (p.startsWith('/api/')) {
+      const m = r.match(req.method, p);
+      if (!m) return json(res, 404, { error: 'Нет такого метода API' });
+      // защита от CSRF: изменяющие запросы — только из нашего фронта (свой заголовок + SameSite=Strict cookie)
+      if (req.method !== 'GET' && req.headers['x-ws'] !== '1') return json(res, 403, { error: 'Запрос отклонён' });
+      const cookies = [];
+      const ctx = {
+        req, res, params: m.params, query: url.searchParams, ip: clientIp(req), ua: req.headers['user-agent'] || '',
+        user: sessionFromToken(parseCookies(req)[cookieName()]),
+        setCookie: (c) => cookies.push(c),
+        body: req.method === 'GET' ? {} : await readJson(req),
+      };
+      if (!m.route.opts.public && !ctx.user) return json(res, 401, { error: 'Нужно войти', code: 'auth' });
+      const out = await m.route.handler(ctx);
+      if (res.headersSent) return;
+      return json(res, 200, out == null ? { ok: true } : out, cookies.length ? { 'set-cookie': cookies } : {});
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Метод не поддерживается' });
+    if (serveStatic(req, res, p)) return;
+    // SPA: всё остальное — главная страница
+    serveStatic(req, res, '/index.html') || json(res, 404, { error: 'Не найдено' });
+  } catch (e) {
+    if (e instanceof HttpError) return json(res, e.status, { error: e.message, code: e.code });
+    console.error(e);
+    if (!res.headersSent) json(res, 500, { error: 'Ошибка на сервере' });
+  }
+});
+
+server.listen(config.port, config.host, () => {
+  console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
+  if (config.configFile) console.log('Конфиг: ' + config.configFile);
+  if (!hasOwner()) {
+    const t = setupToken();
+    const base = config.domain ? 'https://' + config.domain : `http://${config.host}:${config.port}`;
+    console.log('\n  Первый запуск. Открой и создай аккаунт:\n  ' + base + '/#/setup?token=' + t + '\n');
+  }
+});
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); process.exit(0); });

@@ -1,0 +1,49 @@
+// Настройки из окружения и файла конфигурации (KEY=VALUE).
+// Порядок: переменные окружения > файл WS_CONFIG (по умолчанию /etc/workspace/config.env, затем ./config.env).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function parseEnvFile(file) {
+  const out = {};
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf('=');
+    if (i < 0) continue;
+    let v = line.slice(i + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    out[line.slice(0, i).trim()] = v;
+  }
+  return out;
+}
+
+const candidates = [process.env.WS_CONFIG, '/etc/workspace/config.env', path.join(ROOT, 'config.env')].filter(Boolean);
+let fileVars = {}, configFile = null;
+for (const f of candidates) { const v = parseEnvFile(f); if (v) { fileVars = v; configFile = f; break; } }
+const get = (k, d) => (process.env[k] != null && process.env[k] !== '' ? process.env[k] : fileVars[k] != null && fileVars[k] !== '' ? fileVars[k] : d);
+const bool = (v) => /^(1|true|yes|on)$/i.test(String(v));
+
+const domain = get('WS_DOMAIN', '');
+export const config = {
+  root: ROOT,
+  configFile,
+  version: JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,
+  host: get('WS_HOST', '127.0.0.1'),
+  port: +get('WS_PORT', 8787),
+  domain,
+  dataDir: path.resolve(get('WS_DATA_DIR', path.join(ROOT, 'data'))),
+  // за Caddy по HTTPS — cookie только по защищённому каналу
+  secureCookies: bool(get('WS_SECURE_COOKIES', domain ? 'true' : 'false')),
+  // сколько живёт сессия без активности и максимум
+  sessionIdleDays: +get('WS_SESSION_IDLE_DAYS', 7),
+  sessionMaxDays: +get('WS_SESSION_MAX_DAYS', 30),
+  telegramToken: get('TELEGRAM_BOT_TOKEN', ''),
+  trustProxy: bool(get('WS_TRUST_PROXY', domain ? 'true' : 'false')),
+  dev: bool(get('WS_DEV', 'false')),
+};
+fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });

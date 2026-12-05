@@ -1,0 +1,12 @@
+# /etc/caddy/sites/workspace.caddy — install.sh создаёт его сам.
+# Caddy сам получает и продлевает сертификат Let's Encrypt.
+workspace.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787
+	log {
+		output file /var/log/caddy/workspace.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}

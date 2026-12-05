@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Workspace — установка и обновление на Ubuntu 22.04 / 24.04.
+#
+#   git clone https://github.com/brocker96/workspace.git
+#   cd workspace
+#   sudo ./deploy/install.sh --domain workspace.example.com
+#
+# Повторный запуск обновляет код и перезапускает сервис; данные и конфиг не трогает.
+# Флаги:
+#   --domain NAME   домен (A-запись должна уже указывать на этот сервер)
+#   --firewall      включить ufw (откроются только SSH, 80 и 443)
+#   --no-caddy      не ставить Caddy (если HTTPS делаешь сам)
+set -Eeuo pipefail
+
+APP_DIR=/opt/workspace
+DATA_DIR=/var/lib/workspace
+CONF_DIR=/etc/workspace
+CONF=$CONF_DIR/config.env
+SRC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+NODE_MAJOR=24
+
+DOMAIN=""
+FIREWALL=0
+CADDY=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --domain) DOMAIN="${2:-}"; shift 2 ;;
+    --domain=*) DOMAIN="${1#*=}"; shift ;;
+    --firewall) FIREWALL=1; shift ;;
+    --no-caddy) CADDY=0; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
+  esac
+done
+
+c_ok=$'\e[32m'; c_dim=$'\e[2m'; c_b=$'\e[1m'; c_err=$'\e[31m'; c_0=$'\e[0m'
+step() { echo; echo "${c_b}▸ $*${c_0}"; }
+ok() { echo "  ${c_ok}✓${c_0} $*"; }
+die() { echo "${c_err}✗ $*${c_0}" >&2; exit 1; }
+trap 'die "Ошибка в строке $LINENO. Пришли вывод выше — разберёмся."' ERR
+
+[ "$(id -u)" -eq 0 ] || die "Запусти через sudo: sudo $0 $*"
+. /etc/os-release 2>/dev/null || true
+[ "${ID:-}" = "ubuntu" ] || echo "  ${c_dim}Это не Ubuntu (${ID:-?}) — пробую всё равно.${c_0}"
+[ -f "$SRC_DIR/server/index.js" ] || die "Запускай скрипт из клона репозитория (не нашёл server/index.js)"
+
+# домен: флаг → старый конфиг → вопрос
+if [ -z "$DOMAIN" ] && [ -f "$CONF" ]; then DOMAIN=$(grep -E '^WS_DOMAIN=' "$CONF" | cut -d= -f2- | tr -d '"'"'" || true); fi
+if [ -z "$DOMAIN" ] && [ -t 0 ]; then read -rp "Домен для Workspace (например, workspace.example.com): " DOMAIN; fi
+[ -n "$DOMAIN" ] || die "Нужен домен: --domain workspace.example.com"
+[[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "Странный домен: $DOMAIN"
+
+step "Пакеты"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq curl ca-certificates gnupg rsync ufw debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+ok "базовые пакеты"
+
+step "Node.js $NODE_MAJOR"
+need_node=1
+if command -v node >/dev/null; then
+  v=$(node -p 'process.versions.node')
+  if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)'; then need_node=0; ok "уже стоит Node $v"; fi
+fi
+if [ $need_node = 1 ]; then
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  apt-get update -qq && apt-get install -y -qq nodejs >/dev/null
+  ok "Node $(node -v)"
+fi
+
+if [ $CADDY = 1 ]; then
+  step "Caddy (HTTPS)"
+  if ! command -v caddy >/dev/null; then
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -qq && apt-get install -y -qq caddy >/dev/null
+  fi
+  ok "$(caddy version | cut -d' ' -f1)"
+fi
+
+step "Пользователь и папки"
+id workspace >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin workspace
+install -d -m 0750 -o workspace -g workspace "$DATA_DIR"
+install -d -m 0750 -o root -g workspace "$CONF_DIR"
+install -d -m 0755 "$APP_DIR"
+rsync -a --delete --exclude .git --exclude node_modules --exclude data --exclude 'data-*' --exclude config.env "$SRC_DIR"/ "$APP_DIR"/
+chown -R root:root "$APP_DIR"
+ok "код в $APP_DIR, данные в $DATA_DIR"
+
+step "Конфиг"
+if [ ! -f "$CONF" ]; then
+  sed -e "s/^WS_DOMAIN=.*/WS_DOMAIN=$DOMAIN/" "$APP_DIR/deploy/config.env.example" > "$CONF"
+  ok "создан $CONF"
+else
+  if grep -qE '^WS_DOMAIN=' "$CONF"; then sed -i "s/^WS_DOMAIN=.*/WS_DOMAIN=$DOMAIN/" "$CONF"; else echo "WS_DOMAIN=$DOMAIN" >> "$CONF"; fi
+  ok "оставил твой $CONF"
+fi
+chown root:workspace "$CONF"; chmod 0640 "$CONF"
+PORT=$(grep -E '^WS_PORT=' "$CONF" | cut -d= -f2 || true); PORT=${PORT:-8787}
+
+step "Сервис systemd"
+install -m 0644 "$APP_DIR/deploy/workspace.service" /etc/systemd/system/workspace.service
+systemctl daemon-reload
+systemctl enable --quiet workspace
+systemctl restart workspace
+for _ in $(seq 1 20); do curl -fsS "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1 && break; sleep 0.5; done
+curl -fsS "http://127.0.0.1:$PORT/api/state" >/dev/null || { journalctl -u workspace -n 30 --no-pager; die "Сервис не поднялся — лог выше"; }
+ok "workspace запущен на 127.0.0.1:$PORT"
+
+if [ $CADDY = 1 ]; then
+  step "Caddy → $DOMAIN"
+  install -d /etc/caddy/sites /var/log/caddy
+  chown caddy:caddy /var/log/caddy 2>/dev/null || true
+  sed -e "s/workspace.example.com/$DOMAIN/" -e "s/127.0.0.1:8787/127.0.0.1:$PORT/" -e '/^#/d' "$APP_DIR/deploy/Caddyfile.example" > /etc/caddy/sites/workspace.caddy
+  if ! grep -qE '^\s*import\s+(/etc/caddy/)?sites/\*' /etc/caddy/Caddyfile 2>/dev/null; then
+    if grep -qE '^:80\s*\{' /etc/caddy/Caddyfile 2>/dev/null && grep -q 'file_server' /etc/caddy/Caddyfile; then
+      cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%s)"
+      echo 'import sites/*' > /etc/caddy/Caddyfile   # стандартная заглушка — заменяем
+    else
+      printf '\nimport sites/*\n' >> /etc/caddy/Caddyfile   # свой Caddyfile — только дописываем
+    fi
+  fi
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile не прошёл проверку: caddy validate --config /etc/caddy/Caddyfile"
+  systemctl enable --quiet caddy
+  systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  ok "https://$DOMAIN (сертификат Caddy получит сам при первом заходе)"
+fi
+
+step "Фаервол"
+SSH_PORT=$(ss -tlnpH 2>/dev/null | awk '/sshd/ {split($4,a,":"); print a[length(a)]; exit}')
+SSH_PORT=${SSH_PORT:-22}
+ufw allow "$SSH_PORT/tcp" >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
+if [ $FIREWALL = 1 ]; then ufw --force enable >/dev/null; ok "ufw включён: SSH ($SSH_PORT), 80, 443"
+elif ufw status | grep -q 'Status: active'; then ok "ufw уже включён, правила добавлены"
+else ok "правила добавлены, но ufw выключен (включить: --firewall)"; fi
+
+echo
+TOKEN=$(cat "$DATA_DIR/setup-token" 2>/dev/null || true)
+if [ -n "$TOKEN" ]; then
+  echo "${c_b}Готово! Открой и создай аккаунт (ссылка одноразовая):${c_0}"
+  echo
+  echo "  ${c_ok}https://$DOMAIN/#/setup?token=$TOKEN${c_0}"
+  echo
+  echo "${c_dim}Понадобится приложение-аутентификатор (Google Authenticator, Aegis, 2FAS, Bitwarden).${c_0}"
+else
+  echo "${c_b}Обновлено и перезапущено:${c_0} https://$DOMAIN"
+fi
+echo "${c_dim}Telegram: впиши TELEGRAM_BOT_TOKEN в $CONF и выполни: sudo systemctl restart workspace${c_0}"
