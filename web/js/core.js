@@ -109,7 +109,7 @@
   }
 
   /* ---------- API ---------- */
-  class ApiError extends Error { constructor(msg, status, code) { super(msg); this.status = status; this.code = code; } }
+  class ApiError extends Error { constructor(msg, status, code, data) { super(msg); this.status = status; this.code = code; this.data = data; } }
   async function api(method, path, body) {
     let r;
     try {
@@ -118,7 +118,7 @@
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (r.status === 401 && data.code === 'auth' && W.onAuthLost) W.onAuthLost();
-      throw new ApiError(data.error || 'Ошибка ' + r.status, r.status, data.code);
+      throw new ApiError(data.error || 'Ошибка ' + r.status, r.status, data.code, data.data);
     }
     return data;
   }

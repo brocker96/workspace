@@ -52,7 +52,7 @@ const server = http.createServer(async (req, res) => {
     // SPA: всё остальное — главная страница
     serveStatic(req, res, '/index.html') || json(res, 404, { error: 'Не найдено' });
   } catch (e) {
-    if (e instanceof HttpError) return json(res, e.status, { error: e.message, code: e.code });
+    if (e instanceof HttpError) return res.headersSent ? res.destroy() : json(res, e.status, { error: e.message, code: e.code, data: e.data });
     console.error(e);
     if (!res.headersSent) json(res, 500, { error: 'Ошибка на сервере' });
   }

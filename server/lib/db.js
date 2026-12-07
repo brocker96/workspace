@@ -94,6 +94,11 @@ const MIGRATIONS = [
    CREATE TABLE file_shares (
      token TEXT PRIMARY KEY, path TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER, max INTEGER, count INTEGER NOT NULL DEFAULT 0, last INTEGER
    );`,
+  // #4 — этап 4: SFTP-серверы (без паролей и ключей: их присылает браузер из хранилища при подключении)
+  `CREATE TABLE sftp_hosts (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, user TEXT NOT NULL,
+     root TEXT NOT NULL DEFAULT '', vault TEXT, hostkey TEXT, created INTEGER NOT NULL, used INTEGER
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

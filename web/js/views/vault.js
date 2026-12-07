@@ -79,6 +79,28 @@
   }
   W.vaultCopy = copySecret;
 
+  /* ---------- для других разделов (SFTP): открыть хранилище и взять запись ---------- */
+  W.vaultEnsure = async function () {
+    if (!V.loaded || (V.key && !V.items.size)) { try { await loadAll(); } catch (e) { W.toast(e.message, 'bad'); return false; } }
+    if (!V.meta) { W.toast('Хранилище паролей ещё не создано — открой раздел «Пароли»', 'bad'); return false; }
+    if (V.key) { V.lastActive = Date.now(); return true; }
+    return new Promise((resolve) => {
+      let ok = false;
+      const pw = W.passwordInput({ placeholder: 'мастер-пароль', autocomplete: 'current-password' });
+      const s = W.sheet({ title: 'Открыть хранилище паролей', body: [h('p.muted', 'Пароль или ключ возьмётся из хранилища. Мастер-пароль проверяется у тебя в браузере.'), pw], onClose: () => resolve(ok),
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Открыть', kind: 'primary', icon: 'unlock', onClick: async (close) => {
+          const res = await vc.unlock(V.meta, pw.input.value);
+          if (!res) { W.toast('Мастер-пароль не подходит', 'bad'); api.post('vault/event', { kind: 'unlock-fail' }).catch(() => {}); pw.input.select(); return; }
+          V.key = res.key; V.lastActive = Date.now();
+          try { await loadAll(); } catch (e) { W.toast(e.message, 'bad'); }
+          ok = true; close();
+        } }] });
+      pw.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') s.el.querySelector('.btn.primary').click(); });
+    });
+  };
+  /** расшифрованные записи (только пока хранилище открыто) */
+  W.vaultEntries = (types) => (V.key ? alive().filter((it) => !types || types.includes(it.d.type)).map((it) => ({ id: it.id, d: it.d })) : []);
+
   /* ---------- мелочи ---------- */
   function hostOf(u) { try { return new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : 'https://' + u).hostname.replace(/^www\./, ''); } catch { return ''; } }
   const safeUrl = (u) => { try { const x = new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : 'https://' + u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };

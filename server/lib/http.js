@@ -4,9 +4,9 @@ import path from 'node:path';
 import { config } from './config.js';
 
 export class HttpError extends Error {
-  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+  constructor(status, message, code, data) { super(message); this.status = status; this.code = code; this.data = data; }
 }
-export const fail = (status, message, code) => { throw new HttpError(status, message, code); };
+export const fail = (status, message, code, data) => { throw new HttpError(status, message, code, data); };
 
 export function parseCookies(req) {
   const out = {};

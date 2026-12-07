@@ -15,7 +15,7 @@ fs.mkdirSync(ROOT, { recursive: true, mode: 0o700 });
 fs.mkdirSync(TRASH, { recursive: true, mode: 0o700 });
 const REAL_ROOT = fs.realpathSync(ROOT);
 export const TRASH_DAYS = 30;
-const TMP_PREFIX = '.ws-upload-';
+export const TMP_PREFIX = '.ws-upload-';
 
 /* ---------- пути ---------- */
 /** "/a/b" → ['a','b']; запрещены '..', '.', пустые и служебные имена */
@@ -89,7 +89,7 @@ export function contentType(name) {
   if (!inline && (m.startsWith('text/') || TEXT_EXT.has(ext) || m === 'application/json' || m === 'application/xml' || m === 'image/svg+xml')) return { type: 'text/plain; charset=utf-8', inline: true };
   return { type: m, inline };
 }
-function disposition(kind, name) {
+export function disposition(kind, name) {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
   return kind + '; filename="' + ascii + '"; filename*=UTF-8\'\'' + encodeURIComponent(name);
 }
@@ -114,15 +114,19 @@ export async function list(p) {
 }
 
 /* ---------- отдача файла с Range ---------- */
-export async function send(req, res, a, name, { download = false, extraHeaders = {} } = {}) {
+export async function send(req, res, a, name, opts = {}) {
   const st = await fsp.stat(a);
   if (!st.isFile()) fail(400, 'Это не файл');
+  return sendRange(req, res, { size: st.size, mtime: st.mtimeMs, name, ...opts }, (start, end) => fs.createReadStream(a, { start, end }));
+}
+/** общая отдача для любых источников: open(start, end) → поток байтов */
+export async function sendRange(req, res, { size, mtime, name, download = false, extraHeaders = {} }, open) {
   const ct = contentType(name);
   const headers = {
     'content-type': ct.type,
     'accept-ranges': 'bytes',
     'cache-control': 'private, no-cache',
-    'last-modified': new Date(st.mtimeMs).toUTCString(),
+    'last-modified': new Date(mtime).toUTCString(),
     'content-disposition': disposition(download || !ct.inline ? 'attachment' : 'inline', name),
     // даже если что-то откроется во вкладке — без скриптов и без доступа к нашему origin
     // (PDF — без sandbox: иначе Chrome не покажет встроенный просмотрщик; он и так изолирован)
@@ -130,24 +134,24 @@ export async function send(req, res, a, name, { download = false, extraHeaders =
     'x-frame-options': 'SAMEORIGIN',
     ...extraHeaders,
   };
-  let start = 0, end = st.size - 1, status = 200;
+  let start = 0, end = size - 1, status = 200;
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-  if (m && st.size > 0) {
-    if (m[1] === '') { start = Math.max(0, st.size - +m[2]); } else { start = +m[1]; if (m[2] !== '') end = Math.min(+m[2], st.size - 1); }
-    if (start > end || start >= st.size) { res.writeHead(416, { 'content-range': 'bytes */' + st.size }); return res.end(); }
+  if (m && size > 0) {
+    if (m[1] === '') { start = Math.max(0, size - +m[2]); } else { start = +m[1]; if (m[2] !== '') end = Math.min(+m[2], size - 1); }
+    if (start > end || start >= size) { res.writeHead(416, { 'content-range': 'bytes */' + size }); return res.end(); }
     status = 206;
-    headers['content-range'] = 'bytes ' + start + '-' + end + '/' + st.size;
+    headers['content-range'] = 'bytes ' + start + '-' + end + '/' + size;
   }
-  headers['content-length'] = st.size ? end - start + 1 : 0;
+  headers['content-length'] = size ? end - start + 1 : 0;
   res.writeHead(status, headers);
-  if (req.method === 'HEAD' || !st.size) return res.end();
-  await pipeline(fs.createReadStream(a, { start, end }), res).catch(() => {});
+  if (req.method === 'HEAD' || !size) return res.end();
+  await pipeline(open(start, end), res).catch(() => {});
 }
 
 /* ---------- изменения ---------- */
-export async function mkdir(dir, name) {
-  const t = await target(dir, name);
-  if (await exists(t)) fail(409, 'Такое имя уже есть');
+export async function mkdir(dir, name, free) {
+  let t = await target(dir, name);
+  if (await exists(t)) { if (!free) fail(409, 'Такое имя уже есть'); t = path.join(path.dirname(t), await freeName(path.dirname(t), path.basename(t))); }
   await fsp.mkdir(t);
   return relOf(t);
 }
@@ -326,9 +330,8 @@ function dosTime(ms) {
   const y = Math.max(1980, d.getFullYear());
   return { time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date: ((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate() };
 }
-export async function zip(res, paths, zipName) {
-  const roots = [];
-  for (const p of paths) roots.push(await real(p));
+/** ZIP с любого источника: walk(add) вызывает add(name, { dir, mtime, open }) для каждого объекта */
+export async function zipStream(res, zipName, walk) {
   res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': disposition('attachment', zipName), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   let offset = 0;
   const central = [];
@@ -337,11 +340,10 @@ export async function zip(res, paths, zipName) {
     offset += buf.length;
     if (res.write(buf)) resolve(); else res.once('drain', resolve);
   });
-  async function add(a, name, st) {
+  async function add(name, { dir: isDir, mtime, open }) {
     if (offset > 0xfff00000) throw new Error('ZIP больше 4 ГБ — скачай частями');
-    const isDir = st.isDirectory();
     const nameBuf = Buffer.from(isDir ? name + '/' : name, 'utf8');
-    const { time, date } = dosTime(st.mtimeMs);
+    const { time, date } = dosTime(mtime);
     const flags = 0x0800 | (isDir ? 0 : 0x0008);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(flags, 6); local.writeUInt16LE(0, 8);
@@ -350,7 +352,7 @@ export async function zip(res, paths, zipName) {
     await write(Buffer.concat([local, nameBuf]));
     let crc = 0, size = 0;
     if (!isDir) {
-      for await (const chunk of fs.createReadStream(a)) { crc = crc32(chunk, crc); size += chunk.length; await write(chunk); }
+      for await (const chunk of open()) { crc = crc32(chunk, crc); size += chunk.length; await write(chunk); }
       if (size > 0xffffffff) throw new Error('Файл больше 4 ГБ — в ZIP не влезет');
       const dd = Buffer.alloc(16);
       dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(crc, 4); dd.writeUInt32LE(size, 8); dd.writeUInt32LE(size, 12);
@@ -362,14 +364,8 @@ export async function zip(res, paths, zipName) {
     c.writeUInt16LE(nameBuf.length, 28); c.writeUInt32LE(isDir ? ((0o40755 << 16) | 0x10) >>> 0 : (0o100644 << 16) >>> 0, 38); c.writeUInt32LE(at, 42);
     central.push(Buffer.concat([c, nameBuf]));
   }
-  async function walk(a, name) {
-    const st = await fsp.lstat(a);
-    if (st.isSymbolicLink()) return;
-    await add(a, name, st);
-    if (st.isDirectory()) for (const n of (await fsp.readdir(a)).sort()) { if (!n.startsWith(TMP_PREFIX)) await walk(path.join(a, n), name + '/' + n); }
-  }
   try {
-    for (const r of roots) await walk(r, path.basename(r) || 'files');
+    await walk(add);
     const cd = Buffer.concat(central);
     const cdAt = offset;
     await write(cd);
@@ -379,6 +375,19 @@ export async function zip(res, paths, zipName) {
     await write(end);
     res.end();
   } catch (e) { res.destroy(e); }
+}
+export async function zip(res, paths, zipName) {
+  const roots = [];
+  for (const p of paths) roots.push(await real(p));
+  return zipStream(res, zipName, async (add) => {
+    async function walk(a, name) {
+      const st = await fsp.lstat(a);
+      if (st.isSymbolicLink()) return;
+      await add(name, { dir: st.isDirectory(), mtime: st.mtimeMs, open: () => fs.createReadStream(a) });
+      if (st.isDirectory()) for (const n of (await fsp.readdir(a)).sort()) { if (!n.startsWith(TMP_PREFIX)) await walk(path.join(a, n), name + '/' + n); }
+    }
+    for (const r of roots) await walk(r, path.basename(r) || 'files');
+  });
 }
 
 /* ---------- ссылки для скачивания ---------- */

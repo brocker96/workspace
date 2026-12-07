@@ -677,6 +677,22 @@ details.more[open] summary { margin-bottom: 12px; }
 .f-pick-row:disabled { opacity: .35; cursor: not-allowed; }
 .f-pick-row > .ic { width: 16px; height: 16px; color: var(--faint); }
 .f-pick-row .f-ic { width: 30px; height: 30px; }
+.f-srcs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -4px 0 14px; padding: 2px 1px; }
+.f-srcs::-webkit-scrollbar { display: none; }
+.f-srcs .chip { flex: none; display: inline-flex; align-items: center; gap: 7px; text-decoration: none; cursor: pointer; }
+.f-srcs .chip .ic { width: 15px; height: 15px; }
+.f-srcs .chip.on .ic:last-child { opacity: .7; }
+.f-srcs.sm { margin: 0 0 4px; }
+.f-srcs .f-add { border-style: dashed; color: var(--muted); }
+.f-srcs .f-add:hover { color: var(--text); border-color: rgba(96, 165, 250, .5); }
+.f-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.f-dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, .18); }
+.f-fp { display: grid; gap: 2px; white-space: normal; word-break: break-all; }
+.f-fp small { color: var(--muted); font-family: var(--sans, inherit); font-size: 12px; }
+.f-fp b { font-weight: 600; color: #e0ecff; }
+.f-fp.bad { border-color: rgba(248, 113, 113, .45); }
+.f-fp.bad b { color: #fecaca; }
+textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px/1.5 var(--mono); resize: vertical; }
 
 .sheet.f-pv-sheet, .sheet.f-edit-sheet { width: min(1100px, 100%); max-height: 92dvh; }
 .f-pv-sheet .sheet-body { padding-top: 16px; }

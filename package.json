@@ -1,13 +1,18 @@
 {
   "name": "workspace",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Личное рабочее пространство на своём сервере: пароли, заметки, код, терминал, файлы, почта, VPN и мониторинг с Telegram.",
   "type": "module",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "WS_DEV=1 node --disable-warning=ExperimentalWarning --watch server/index.js"
+  },
+  "dependencies": {
+    "ssh2": "1.17.0"
   }
 }
