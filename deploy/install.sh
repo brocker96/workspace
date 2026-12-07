@@ -350,8 +350,12 @@ CADDY
     printf '# Сертификат для почты (IMAP, SMTP). Создано install.sh --mail\n%s {\n\trespond "Workspace mail" 200\n}\n' "$MAIL" > /etc/caddy/sites/mail.caddy
   else rm -f /etc/caddy/sites/mail.caddy; fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile не прошёл проверку: caddy validate --config /etc/caddy/Caddyfile"
+  # validate от root сам создаёт файлы логов (root:root) — Caddy от пользователя caddy их потом не откроет
+  chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
   systemctl enable --quiet caddy
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  sleep 2
+  systemctl is-active --quiet caddy || { journalctl -u caddy -n 15 --no-pager; die "Caddy не запустился — лог выше"; }
   if [ "$CF" = 1 ]; then ok "https://$DOMAIN через Cloudflare — в панели Cloudflare: SSL/TLS → режим «$SSLMODE»"
   else ok "https://$DOMAIN (сертификат Caddy получит сам при первом заходе)"; fi
 fi
