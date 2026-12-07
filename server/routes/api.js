@@ -3,6 +3,7 @@ import { db, getSetting, setSetting, logEvent } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
+import { guestMail } from '../lib/access.js';
 import { snapshot } from '../lib/system.js';
 import { disconnectAll } from '../lib/sftp.js';
 import { killAll as killTerminals } from '../lib/term.js';
@@ -11,7 +12,7 @@ import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegr
 const ISSUER = 'Workspace';
 const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const userByName = (n) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(n || '').trim());
-const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length });
+const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null, mail: u.role === 'guest' ? guestMail(u.id) : null });
 
 function device(ua) {
   ua = String(ua || '');
@@ -25,13 +26,14 @@ function loginAlert(kind, ctx, extra = '') {
     '\n' + tg.esc(device(ctx.ua)) + ' · <code>' + tg.esc(ctx.ip) + '</code>\n' + when + (extra ? '\n' + tg.esc(extra) : '');
   notify(text).catch(() => {});
 }
-function startSession(ctx, user) {
+export function startSession(ctx, user) {
   const token = A.createSession(user.id, ctx.ip, ctx.ua);
   ctx.setCookie(A.sessionCookie(token, config.sessionMaxDays * 86400));
-  logEvent('login', { ip: ctx.ip, ua: ctx.ua });
-  loginAlert('ok', ctx);
+  logEvent('login', { ip: ctx.ip, ua: ctx.ua, detail: user.role === 'guest' ? 'гость ' + user.username : null });
+  loginAlert('ok', ctx, user.role === 'guest' ? 'Гость: ' + user.username : '');
 }
 
+export { device };
 export function registerApi(r) {
   /* ---------- состояние ---------- */
   r.get('/api/state', (ctx) => {
@@ -80,7 +82,7 @@ export function registerApi(r) {
     if (wait) fail(429, 'Слишком много попыток. Попробуй через ' + Math.ceil(wait / 60) + ' мин.');
     const u = userByName(ctx.body.username);
     // пароль проверяем всегда — чтобы время ответа не выдавало, есть ли такой логин
-    const ok = A.checkPassword(ctx.body.password, u ? u.pass : 'scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==') && !!u;
+    const ok = A.checkPassword(ctx.body.password, u && u.pass ? u.pass : 'scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==') && !!u && !!u.pass && !u.disabled;
     if (!ok) {
       A.noteFail(key);
       logEvent('login', { ok: false, ip: ctx.ip, ua: ctx.ua, detail: 'пароль' });
@@ -118,8 +120,7 @@ export function registerApi(r) {
 
   r.post('/api/logout', (ctx) => {
     A.dropSession(ctx.user.id);
-    disconnectAll(); // SFTP-подключения и терминалы живут, только пока ты внутри
-    killTerminals();
+    if (ctx.user.role !== 'guest') { disconnectAll(); killTerminals(); } // SFTP и терминалы владельца живут, только пока он внутри
     ctx.setCookie(A.sessionCookie('', 0));
     return { ok: true };
   });

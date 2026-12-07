@@ -1,0 +1,10 @@
+[Unit]
+Description=Workspace — перенести домены и ящики почты в Postfix и Dovecot
+After=network.target postfix.service dovecot.service rspamd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/workspace/deploy/mail-sync.py /var/lib/workspace/mail.json /var/lib/workspace/mail.status
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

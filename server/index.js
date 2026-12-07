@@ -9,8 +9,26 @@ import { registerVault } from './routes/vault.js';
 import { registerFiles, serveShare } from './routes/files.js';
 import { registerTerm, handleUpgrade } from './routes/term.js';
 import { registerCode, codeUpgrade } from './routes/code.js';
-import { startMonitor, heartbeat } from './lib/monitor.js';
+import { registerServers, serversUpgrade } from './routes/servers.js';
+import { startSupervisor } from './lib/servers.js';
+import { startMonitor, heartbeat, summaryHooks } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
+import { guard } from './lib/access.js';
+import { registerGuests } from './routes/guests.js';
+import { registerVpn, serveSub } from './routes/vpn.js';
+import { startVpn } from './lib/vpn.js';
+import { registerMail } from './routes/mail.js';
+import { registerNotes } from './routes/notes.js';
+import { startNotes } from './lib/notes.js';
+import { registerTodo } from './routes/todo.js';
+import { startTodo } from './lib/todo.js';
+import { registerLearn } from './routes/learn.js';
+import { registerAi } from './routes/ai.js';
+import { registerGate } from './routes/gate.js';
+import { gate, upgradeOk, startGate } from './lib/gate.js';
+import { startLearn } from './lib/learn.js';
+import { startMail } from './lib/mail.js';
+import { startWebmail } from './lib/webmail.js';
 
 const r = router();
 registerApi(r);
@@ -19,12 +37,23 @@ registerVault(r);
 registerFiles(r);
 registerTerm(r);
 registerCode(r);
+registerServers(r);
+registerGuests(r);
+registerVpn(r);
+registerMail(r);
+registerNotes(r);
+registerTodo(r);
+registerLearn(r);
+registerAi(r);
+registerGate(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
+    // шлюз: без пропуска панель не видна (открыты только /hb/, /s/, /sub/ и двери /i/, /u/)
+    if (gate(req, res, p)) return;
     // heartbeat от cron-задач: GET/POST/HEAD /hb/<токен>, без входа и cookie
     if (p.startsWith('/hb/')) {
       const okHb = /^\/hb\/[\w-]{10,64}$/.test(p) && heartbeat(p.slice(4));
@@ -34,6 +63,8 @@ const server = http.createServer(async (req, res) => {
     }
     // публичные ссылки на файлы
     if (p.startsWith('/s/') && (req.method === 'GET' || req.method === 'HEAD')) return await serveShare(req, res, p.slice(3), clientIp(req));
+    // VPN: ссылка-подписка устройства (браузеру — страница с кнопками, клиенту — ключи)
+    if (p.startsWith('/sub/') && (req.method === 'GET' || req.method === 'HEAD')) return await serveSub(req, res, p.slice(5), clientIp(req));
     if (p.startsWith('/api/')) {
       const m = r.match(req.method, p);
       if (!m) return json(res, 404, { error: 'Нет такого метода API' });
@@ -44,9 +75,11 @@ const server = http.createServer(async (req, res) => {
         req, res, params: m.params, query: url.searchParams, ip: clientIp(req), ua: req.headers['user-agent'] || '',
         user: sessionFromToken(parseCookies(req)[cookieName()]),
         setCookie: (c) => cookies.push(c),
-        body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req),
+        body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req, m.route.opts.limit),
       };
       if (!m.route.opts.public && !ctx.user) return json(res, 401, { error: 'Нужно войти', code: 'auth' });
+      // гость: только белый список (свои серверы и их файлы), владелец — всё
+      if (ctx.user && !m.route.opts.public) await guard(ctx, m.route.key);
       const out = await m.route.handler(ctx);
       if (res.headersSent) return;
       return json(res, 200, out == null ? { ok: true } : out, cookies.length ? { 'set-cookie': cookies } : {});
@@ -65,12 +98,21 @@ const server = http.createServer(async (req, res) => {
 // WebSocket терминала
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
-  try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
+  if (!upgradeOk(req)) return socket.destroy();
+  try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else if (req.url.startsWith('/api/servers/')) serversUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
 });
 
 server.listen(config.port, config.host, () => {
   startMonitor();
   startBot();
+  startSupervisor();
+  startVpn();
+  startMail();
+  startWebmail();
+  startNotes();
+  startTodo(summaryHooks);
+  startLearn(summaryHooks);
+  startGate();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {

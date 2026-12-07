@@ -122,7 +122,26 @@ srv.listen(SOCKET, () => {
   try { fs.chmodSync(SOCKET, 0o666); } catch { /* */ } // доступ ограничивает папка сокета
   console.log('Workspace Runner слушает ' + SOCKET + ', корень ' + ROOT);
 });
-const bye = () => { for (const j of jobs.values()) kill(j, 'TERM'); setTimeout(() => process.exit(0), 3000).unref(); srv.close(); if (![...jobs.values()].some((j) => j.running)) process.exit(0); };
+// остановка службы: игровым серверам — их команда остановки (stop/end, миры сохранятся), остальным — TERM;
+// ждём, пока все завершатся (systemd даёт до 90 с), иначе добиваем
+let leaving = false;
+const bye = () => {
+  if (leaving) return; leaving = true;
+  srv.close();
+  for (const j of jobs.values()) {
+    if (!j.running) continue;
+    if (j.meta && j.meta.stop) { try { j.p.stdin.write(j.meta.stop + '\n'); } catch { kill(j, 'TERM'); } }
+    else kill(j, j.meta && j.meta.sig === 'INT' ? 'INT' : 'TERM');
+  }
+  const t0 = Date.now();
+  const wait = setInterval(() => {
+    const left = [...jobs.values()].filter((j) => j.running);
+    if (!left.length) process.exit(0);
+    if (Date.now() - t0 > 70000) { for (const j of left) try { process.kill(-j.pid, 'SIGKILL'); } catch { /* */ } process.exit(0); }
+    if (Date.now() - t0 > 45000) for (const j of left) if (j.meta && j.meta.stop) { kill(j, 'TERM'); j.meta.stop = null; }
+  }, 200);
+  wait.unref();
+};
 process.on('SIGTERM', bye);
 process.on('SIGINT', bye);
 // родитель (режим разработки) умер — уходим вместе с задачами

@@ -35,6 +35,30 @@ const shareUrl = (t) => (config.domain ? 'https://' + config.domain : '') + '/s/
 const shareOut = (s) => ({ ...s, url: shareUrl(s.token), name: path.posix.basename(s.path) || 'files' });
 const done = (s, v) => { if (!s.remote) F.dropUsageCache(); return v; };
 
+/* ---------- загрузка частями: части складываются во временный файл, последняя — отдаёт его в upload ---------- */
+const PARTS = path.join(config.dataDir, 'uploads');
+const CHUNK_MAX = 96 << 20;
+/** дописать часть; вернёт путь к целому файлу, когда пришла последняя часть, иначе null */
+async function chunk(ctx, up) {
+  if (!/^[\w-]{16,64}$/.test(up)) fail(400, 'Неверный id загрузки');
+  const off = Number(ctx.query.get('off')), total = Number(ctx.query.get('total'));
+  const len = Number(ctx.req.headers['content-length']);
+  if (![off, total, len].every(Number.isSafeInteger) || off < 0 || len < 0 || len > CHUNK_MAX || off + len > total) fail(400, 'Неверная часть файла');
+  await fsp.mkdir(PARTS, { recursive: true, mode: 0o700 });
+  // недокачанное больше суток назад — удаляем
+  for (const f of await fsp.readdir(PARTS)) { const st = await fsp.stat(path.join(PARTS, f)).catch(() => null); if (st && st.mtimeMs < Date.now() - 86400e3) await fsp.rm(path.join(PARTS, f), { force: true }); }
+  const file = path.join(PARTS, ctx.user.user_id + '-' + up + '.part');
+  const have = (await fsp.stat(file).catch(() => ({ size: 0 }))).size;
+  if (have !== off) fail(409, 'Часть не по порядку', 'upload-offset', { have });
+  const { pipeline } = await import('node:stream/promises');
+  const fs = await import('node:fs');
+  let got = 0;
+  ctx.req.on('data', (d) => { got += d.length; });
+  await pipeline(ctx.req, fs.createWriteStream(file, { flags: off ? 'a' : 'w', mode: 0o600 }));
+  if (got !== len) { await fsp.truncate(file, off).catch(() => {}); fail(400, 'Часть пришла не целиком'); }
+  return off + len === total ? file : null;
+}
+
 /** копирование между источниками (этот сервер ⇄ SFTP или SFTP ⇄ SFTP) */
 async function transfer(from, to, p, destDir) {
   const i = await from.info(p);
@@ -62,10 +86,16 @@ export function registerFiles(r) {
     await s.zip(ctx.res, paths, name);
   });
 
-  // загрузка: тело запроса — сам файл, без JSON
+  // загрузка: тело запроса — сам файл, без JSON. Большие файлы — частями (up=<id>&off=<смещение>&total=<размер>):
+  // Cloudflare и другие прокси не пропускают запросы больше 100 МБ
   r.put('/api/files/upload', async (ctx) => {
     const s = src(ctx);
-    return done(s, await s.upload(ctx.req, q(ctx, 'path'), ctx.query.get('name'), ctx.query.get('overwrite') === '1'));
+    const up = ctx.query.get('up');
+    if (!up) return done(s, await s.upload(ctx.req, q(ctx, 'path'), ctx.query.get('name'), ctx.query.get('overwrite') === '1'));
+    const part = await chunk(ctx, up);
+    if (!part) return { have: +ctx.query.get('off') + +(ctx.req.headers['content-length'] || 0) };
+    try { return done(s, await s.upload((await import('node:fs')).createReadStream(part), q(ctx, 'path'), ctx.query.get('name'), ctx.query.get('overwrite') === '1')); }
+    finally { await fsp.rm(part, { force: true }); }
   }, { raw: true });
 
   r.post('/api/files/mkdir', async (ctx) => { const s = src(ctx); return { path: await s.mkdir(ctx.body.path || '/', ctx.body.name) }; });

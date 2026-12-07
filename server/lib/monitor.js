@@ -573,6 +573,9 @@ let updCache = null;
 export function overview(range) {
   return { series: series(range), forecast: forecast(), updates: updCache || sys.updatesInfo(), ports: sys.ports(), ssh: sshInfo(), status: statusSummary() };
 }
+/** другие разделы (VPN) добавляют свои строки в вечернюю сводку: () => [строки HTML] | null */
+export const summaryHooks = [];
+export { esc };
 export function buildSummary() {
   const s = getMonitorSettings();
   const now = Date.now();
@@ -592,6 +595,7 @@ export function buildSummary() {
     down.forEach((c) => lines.push('🔴 ' + esc(c.name) + ' — не работает ' + dur(now - c.since)));
     checks.filter((c) => c.up24 != null && c.up24 < 0.999 && c.state !== 'down').forEach((c) => lines.push('🟠 ' + esc(c.name) + ' — аптайм ' + (c.up24 * 100).toFixed(2) + '%'));
   }
+  for (const f of summaryHooks) { try { const l = f(); if (l && l.length) lines.push('', ...l); } catch (e) { console.error('сводка:', e.message); } }
   const inc = db.prepare("SELECT COUNT(*) n FROM alerts WHERE ts >= ? AND level != 'info' AND key NOT LIKE 'ssh:login%'").get(now - DAY).n;
   const open = db.prepare('SELECT COUNT(*) n FROM alerts WHERE resolved IS NULL').get().n;
   lines.push('', (inc ? '⚠️' : '✅') + ' Инцидентов за сутки: ' + inc + (open ? ' · открыто сейчас: ' + open : ''));

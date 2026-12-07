@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — раз в минуту отдать Workspace рукопожатия пропусков WireGuard
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

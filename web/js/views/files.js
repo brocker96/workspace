@@ -41,21 +41,31 @@
       const it = U.list.find((x) => x.state === 'wait');
       if (!it) break;
       U.active++; it.state = 'run';
-      const x = new XMLHttpRequest();
-      it.xhr = x;
-      x.open('PUT', '/api/files/upload?path=' + enc(it.dir) + '&name=' + enc(it.name) + sq(it.src));
-      x.setRequestHeader('x-ws', '1');
-      x.upload.onprogress = (e) => { it.loaded = e.loaded; paintPanel(); };
-      x.onload = () => {
-        let j = {}; try { j = JSON.parse(x.responseText); } catch { /* */ }
-        if (x.status >= 200 && x.status < 300) { it.state = 'done'; it.loaded = it.total; it.result = j; }
-        else { it.state = 'error'; it.error = j.error || 'Ошибка ' + x.status; }
-        finish(it);
-      };
-      x.onerror = () => { it.state = 'error'; it.error = 'Нет связи'; finish(it); };
-      x.onabort = () => { it.state = 'cancel'; finish(it); };
-      x.send(it.file);
+      send(it);
     }
+  }
+  // большие файлы — частями по 64 МБ: прокси вроде Cloudflare не пропускают запросы больше 100 МБ
+  const CHUNK = 64 << 20;
+  function send(it, off = 0) {
+    const x = new XMLHttpRequest();
+    it.xhr = x;
+    const big = it.total > CHUNK;
+    if (big && !it.up) it.up = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const end = big ? Math.min(off + CHUNK, it.total) : it.total;
+    x.open('PUT', '/api/files/upload?path=' + enc(it.dir) + '&name=' + enc(it.name) + sq(it.src) + (big ? '&up=' + it.up + '&off=' + off + '&total=' + it.total : ''));
+    x.setRequestHeader('x-ws', '1');
+    x.upload.onprogress = (e) => { it.loaded = off + e.loaded; paintPanel(); };
+    x.onload = () => {
+      let j = {}; try { j = JSON.parse(x.responseText); } catch { /* */ }
+      if (x.status >= 200 && x.status < 300) {
+        if (big && end < it.total) return send(it, end);
+        it.state = 'done'; it.loaded = it.total; it.result = j;
+      } else { it.state = 'error'; it.error = j.error || 'Ошибка ' + x.status; }
+      finish(it);
+    };
+    x.onerror = () => { it.state = 'error'; it.error = 'Нет связи'; finish(it); };
+    x.onabort = () => { it.state = 'cancel'; finish(it); };
+    x.send(big ? it.file.slice(off, end) : it.file);
   }
   function finish(it) {
     U.active--; it.xhr = null;
@@ -211,6 +221,7 @@
         it.kind === 'text' ? { icon: 'edit', label: 'Быстрая правка', onClick: () => editText(p, load) } : null,
         it.dir ? { icon: 'code', label: 'Открыть как проект в «Коде»', onClick: () => W.go('#/m/code?dir=' + enc(p) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')) } : null,
         remote ? null : { icon: 'link', label: 'Ссылка для скачивания', onClick: () => shareSheet(p) },
+        ...aiFileItems(it, p),
         '-',
         { icon: 'edit', label: 'Переименовать', onClick: () => renameSheet(p, load) },
         { icon: 'right', label: 'Переместить…', onClick: () => moveSheet([p], false, load) },
@@ -220,6 +231,21 @@
         { icon: 'trash', label: remote ? 'Удалить' : 'В корзину', danger: true, onClick: () => del([p], load) },
       ]);
     }
+    // ИИ: о файле, о папке (агент сам читает файлы на сервере; SFTP — только текст из браузера)
+    function aiFileItems(it, p) {
+      if (!W.ai) return [];
+      const fileText = async () => { const t = await api.get('files/text?path=' + enc(p) + sq()); return 'Файл ' + p + ':\n' + String(t.text || '').slice(0, 100000); };
+      const quick = (title, prompt) => async () => { let t; try { t = await fileText(); } catch (e) { return W.toast(e.message, 'bad'); } W.ai.quick({ title: title + ' · ' + it.name, prompt, text: t }); };
+      if (it.dir) return [{ icon: 'sparkles', label: 'ИИ: что в этой папке', onClick: () => W.ai.drawer({ fresh: true, send: true, prompt: remote ? 'Что за папка ' + p + ' (на SFTP-сервере)? Вот её содержимое — что это за проект/данные и что тут важно.' : 'Посмотри папку «' + p + '» в «Файлах» (files_list, при необходимости files_read) и расскажи, что там, что занимает больше всего места и что можно убрать.', context: remote ? { label: 'Папка ' + p, text: (items || []).map((x) => (x.dir ? '[папка] ' : '') + x.name).join('\n') } : null }) }];
+      if (it.kind !== 'text') return [];
+      return [
+        { icon: 'sparkles', label: 'ИИ: объяснить файл', onClick: quick('Объяснение', 'Объясни, что это за файл и что в нём важно. Если это конфиг — что настраивает каждая важная часть.') },
+        { icon: 'sparkles', label: 'ИИ: найти ошибки', onClick: quick('Проверка', 'Найди ошибки, опечатки и проблемы в этом файле (синтаксис, логика, безопасность). Для каждой — где и как исправить.') },
+        { icon: 'sparkles', label: 'ИИ: спросить о файле…', onClick: async () => { let t; try { t = await fileText(); } catch (e) { return W.toast(e.message, 'bad'); } W.ai.drawer({ fresh: true, context: { label: 'Файл ' + it.name, text: t } }); } },
+      ];
+    }
+    W.aiCtx.files = () => ({ label: 'Файлы · ' + (dir || '/'), text: 'Открыт файловый менеджер' + (remote ? ' (SFTP ' + SRC + ')' : '') + ', папка «' + (dir || '/') + '»:\n' + (found || sorted(items) || []).slice(0, 200).map((x) => (x.dir ? '[папка] ' : '') + x.name + (x.dir ? '' : ' (' + W.bytes(x.size) + ')')).join('\n'),
+      chips: [{ label: 'Что тут лежит?', prompt: 'Что в этой папке и что занимает больше всего места?' }, { label: 'Навести порядок', prompt: 'Предложи, как разложить файлы в этой папке по подпапкам. Ничего не двигай без моего «да».' }] });
     function draw() {
       const list = found || sorted(items);
       box.className = 'f-box glass ' + (view === 'grid' ? 'grid-v' : 'list-v');
@@ -275,11 +301,12 @@
     // перетаскивание
     let depth = 0;
     const hasFiles = (e) => [...(e.dataTransfer.types || [])].includes('Files');
-    const onEnter = (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; drop.classList.add('on'); };
-    const onOver = (e) => { if (hasFiles(e)) e.preventDefault(); };
-    const onLeave = () => { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('on'); };
-    const onDrop = async (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.classList.remove('on'); const list = await filesFromDrop(e.dataTransfer); if (list.length) enqueue(dir, list); };
+    const onEnter = (e) => { if (!hasFiles(e) || !W.isActivePane(body)) return; e.preventDefault(); depth++; drop.classList.add('on'); };
+    const onOver = (e) => { if (hasFiles(e) && W.isActivePane(body)) e.preventDefault(); };
+    const onLeave = () => { if (!W.isActivePane(body)) return; depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('on'); };
+    const onDrop = async (e) => { if (!hasFiles(e) || !W.isActivePane(body)) return; e.preventDefault(); depth = 0; drop.classList.remove('on'); const list = await filesFromDrop(e.dataTransfer); if (list.length) enqueue(dir, list); };
     const onKey = (e) => {
+      if (!W.isActivePane(body)) return;
       if (document.querySelector('.overlay, .pal-wrap') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); (found || items).forEach((it) => sel.add(pathOf(it))); draw(); }
       else if (e.key === 'Delete' && sel.size) del([...sel], () => { sel.clear(); load(); });
@@ -449,7 +476,13 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
       if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const a = ta.selectionStart; ta.setRangeText('  ', a, ta.selectionEnd, 'end'); dirty = true; paintInfo(); }
     });
-    W.sheet({ title: baseName(p), wide: true, dismissable: true, body: [ta, info], onClose: () => { if (done) done(); },
+    const aiB = W.ai ? W.ai.button({ label: 'ИИ', title: baseName(p), text: () => 'Файл ' + p + (ta.selectionStart !== ta.selectionEnd ? ' (фрагмент)' : '') + ':\n' + W.ai.taText(ta), actions: [
+      { label: 'Объяснить', icon: 'info', prompt: 'Объясни, что тут написано и что важно.' },
+      { label: 'Найти ошибки', icon: 'alert', prompt: 'Найди ошибки и проблемы в этом тексте/конфиге/коде и как их исправить.' },
+      { label: 'Исправить', icon: 'check', prompt: 'Исправь ошибки, сохрани формат. Ответь только исправленным содержимым, без ``` и пояснений.', apply: () => [{ label: 'Заменить', icon: 'check', run: (r) => W.ai.put(ta, r.replace(/^```\w*\n|\n?```\s*$/g, ''), 'replace') }] },
+      { label: 'Изменить по описанию…', icon: 'edit', chat: true, prompt: 'Измени файл ' + p + ' (files_read → files_write): ' },
+    ] }) : null;
+    W.sheet({ title: baseName(p), wide: true, dismissable: true, body: [ta, h('div.row', info, h('div.spacer'), aiB)], onClose: () => { if (done) done(); },
       actions: [{ label: 'Закрыть', kind: 'ghost', onClick: async (close) => { if (!dirty || (await W.confirm('Закрыть без сохранения?', 'Изменения пропадут.', 'Закрыть', true))) close(); } },
         { label: 'Сохранить', kind: 'primary', icon: 'check', onClick: async (close) => { if (await save()) close(); } }] }).el.classList.add('f-edit-sheet');
     setTimeout(() => ta.focus(), 80);

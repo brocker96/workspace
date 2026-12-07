@@ -175,27 +175,30 @@ export function codeUpgrade(req, socket, head) {
     real(url.searchParams.get('path') || '/').then((dir) => L.connect(dir, ws)).catch(err);
     return;
   }
-  const id = url.searchParams.get('id') || '';
-  (async () => {
-    // подписка до повтора буфера: так не теряется ни байта между ними
-    const early = [];
-    let live = false, synced = false, exitMsg = null;
-    // вывод до снимка буфера уже в нём; после снимка — копим, пока не отправим снимок
-    const offOut = R.on('out', id, (d) => { if (live) ws.send(d); else if (synced) early.push(d); });
-    const offExit = R.on('exit', id, (m) => { exitMsg = m; if (live) ws.json({ t: 'exit', code: m.code, signal: m.signal }); });
-    ws.on('close', () => { offOut(); offExit(); });
-    const { data, job } = await R.attach(id, () => { synced = true; });
-    if (!job) { ws.json({ t: 'error', code: 'gone', msg: 'Задача уже удалена' }); ws.close(4004, 'gone'); return; }
-    ws.json({ t: 'ready', job: { ...job, ...(job.meta || {}) } });
-    if (data.length) ws.send(data);
-    for (const d of early) ws.send(d);
-    live = true;
-    if (!job.running || exitMsg) ws.json({ t: 'exit', code: exitMsg ? exitMsg.code : job.code, signal: exitMsg ? exitMsg.signal : job.signal });
-    ws.on('message', (m, binary) => {
-      if (binary) { R.input(id, m).catch(() => {}); return; }
-      let o; try { o = JSON.parse(m); } catch { return; }
-      if (o.t === 'input') R.input(id, String(o.data || '')).catch(() => {});
-      else if (o.t === 'stop') R.kill(id, o.force ? 'KILL' : 'INT').catch(() => {});
-    });
-  })().catch(err);
+  pipeJob(ws, url.searchParams.get('id') || '', { input: true, stop: true }).catch(err);
+}
+
+/** вывод задачи раннера в WebSocket (повтор буфера без потерь и дублей) и ввод из него */
+export async function pipeJob(ws, id, { input = true, stop = false, onReady } = {}) {
+  // подписка до повтора буфера: так не теряется ни байта между ними
+  const early = [];
+  let live = false, synced = false, exitMsg = null;
+  // вывод до снимка буфера уже в нём; после снимка — копим, пока не отправим снимок
+  const offOut = R.on('out', id, (d) => { if (live) ws.send(d); else if (synced) early.push(d); });
+  const offExit = R.on('exit', id, (m) => { exitMsg = m; if (live) ws.json({ t: 'exit', code: m.code, signal: m.signal }); });
+  ws.on('close', () => { offOut(); offExit(); });
+  const { data, job } = await R.attach(id, () => { synced = true; });
+  if (!job) { ws.json({ t: 'error', code: 'gone', msg: 'Задача уже удалена' }); ws.close(4004, 'gone'); return; }
+  ws.json({ t: 'ready', job: { ...job, ...(job.meta || {}) } });
+  if (onReady) onReady(job);
+  if (data.length) ws.send(data);
+  for (const d of early) ws.send(d);
+  live = true;
+  if (!job.running || exitMsg) ws.json({ t: 'exit', code: exitMsg ? exitMsg.code : job.code, signal: exitMsg ? exitMsg.signal : job.signal });
+  ws.on('message', (m, binary) => {
+    if (binary) { if (input) R.input(id, m).catch(() => {}); return; }
+    let o; try { o = JSON.parse(m); } catch { return; }
+    if (o.t === 'input' && input) R.input(id, String(o.data || '')).catch(() => {});
+    else if (o.t === 'stop' && stop) R.kill(id, o.force ? 'KILL' : 'INT').catch(() => {});
+  });
 }

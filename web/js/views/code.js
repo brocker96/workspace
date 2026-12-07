@@ -133,7 +133,7 @@
       project: () => C.project, fullPath: full, openFile: (rel, at) => openFile(rel, at),
       activeRel: () => (C.active && C.active.kind === 'file' ? C.active.rel : null),
       saveAll: async () => { for (const t of C.tabs.filter((x) => x.dirty)) await save(t, false, true); },
-      onChange: () => { paintStatus(); paintRunBtn(); },
+      onChange: () => { paintStatus(); paintRunBtn(); if (W.paintWorkspaceTabs) W.paintWorkspaceTabs(); },
     });
     if (C.project.src === 'local') C.run.load();
   }
@@ -594,6 +594,7 @@
     ui = { page };
     const vv = window.visualViewport;
     const fitVh = () => {
+      if (!W.isActivePane(page) && page.isConnected) return;
       const hgt = vv ? vv.height : innerHeight;
       document.documentElement.style.setProperty('--vvh', hgt + 'px');
       document.body.classList.toggle('t-kb', W.isPhone() && hgt < screen.height * 0.7);
@@ -603,7 +604,7 @@
     fitVh();
     if (vv) vv.addEventListener('resize', fitVh);
     const onKey = (e) => {
-      if (!C.project || !ui) return;
+      if (!C.project || !ui || !W.isActivePane(page)) return;
       const mod = mac ? e.metaKey : e.ctrlKey;
       if (document.querySelector('.overlay')) return;
       if (mod && !e.shiftKey && (e.key === 'p' || e.key === 'з')) { e.preventDefault(); quickOpen(); }
@@ -613,7 +614,7 @@
       else if (e.key === 'F5' && C.run && C.project.src === 'local') { e.preventDefault(); C.run.runMain(); }
       else if (mod && e.code === 'Backquote' && C.run) { e.preventDefault(); C.run.openPanel(!C.run.isOpen()); }
       else if (e.altKey && (e.code === 'KeyW')) { e.preventDefault(); if (C.active) closeTab(C.active); }
-      else if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const t = C.tabs[+e.code.slice(5) - 1]; if (t) { e.preventDefault(); activate(t); } }
+      else if (e.altKey && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const t = C.tabs[+e.code.slice(5) - 1]; if (t) { e.preventDefault(); activate(t); } }
     };
     addEventListener('keydown', onKey, true);
     // переход из «Файлов»: #/m/code?src=…&file=… или &dir=…
@@ -628,11 +629,14 @@
       } else if (dir) { await openProject(src, dir); history.replaceState(null, '', '#/m/code'); }
       else paint();
     })();
-    return { el: page, title: 'Код', destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey, true); document.body.classList.remove('t-kb'); } };
+    return { el: page, title: 'Код', tabTitle: () => (C.project ? C.project.name : ''), tabBusy: () => !!(C.run && C.run.running()),
+      onShow: () => { fitVh(); if (C.active && C.active.ed) requestAnimationFrame(() => C.active.ed.refresh()); if (C.run) requestAnimationFrame(() => C.run.fit()); },
+      destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey, true); document.body.classList.remove('t-kb'); } };
   };
 
   function paint() {
     if (!ui) return;
+    if (W.paintWorkspaceTabs) W.paintWorkspaceTabs();
     const page = ui.page;
     W.clear(page);
     if (!C.project) { page.classList.remove('c-on'); page.append(homeView()); return; }
@@ -649,12 +653,54 @@
       C.project.src === 'local' ? [
         ui.runBtn = h('button.icon-btn.sm.c-run', { type: 'button', onclick: () => C.run.runMain() }, icon('play')),
         h('button.icon-btn.sm', { type: 'button', title: 'Задачи: сборка, запуск, тесты', 'aria-label': 'Задачи', onclick: (e) => C.run.menu(e.currentTarget) }, icon('zap'))] : null,
+      codeAi(),
       h('button.icon-btn.sm', { type: 'button', title: 'Перейти к файлу (' + MOD + 'P)', 'aria-label': 'Перейти к файлу', onclick: quickOpen }, icon('search')),
       h('button.icon-btn.sm', { type: 'button', title: 'Сохранить (' + MOD + 'S)', 'aria-label': 'Сохранить', onclick: () => save() }, icon('check')));
     page.append(head, h('div.c-body', ui.side, h('div.c-scrim', { onclick: () => setSide(false) }), h('div.c-main.glass', ui.stage, C.run ? C.run.panel() : null, ui.status), ), ui.keys);
     paintSide(); paintTabs(); paintStage(); paintStatus(); paintKeys(); paintRunBtn();
     if (C.project.src === 'local' && !C.git) loadGit();
   }
+  /* ---------- ИИ: объяснить, починить, дописать код ---------- */
+  const unfence = (r) => { const m = /```[\w+-]*\n([\s\S]*?)```/.exec(r); return (m ? m[1] : r).replace(/\n$/, ''); };
+  function edSel() {
+    const t = C.active; if (!t || !t.ed) return null;
+    const ta = t.ed.ta, a = ta.selectionStart, b = ta.selectionEnd;
+    return { t, a, b, sel: a !== b, text: a !== b ? ta.value.slice(a, b) : ta.value };
+  }
+  function codeText() {
+    const x = edSel(); if (!x) return '';
+    return 'Файл: ' + x.t.rel + ' (' + (x.t.lang || 'text') + ')' + (x.sel ? ', выделенный фрагмент' : '') + ':\n```' + (x.t.lang || '') + '\n' + x.text.slice(0, 120000) + '\n```';
+  }
+  function putCode(mode) {
+    const x = edSel(); if (!x) throw new Error('Нет открытого файла');
+    return (r) => { const code = unfence(r); if (mode === 'replace') x.t.ed.insert(code, x.sel ? x.a : 0, x.sel ? x.b : x.t.ed.ta.value.length); else x.t.ed.insert(code + '\n', x.b, x.b); };
+  }
+  function genSheet() {
+    const x = edSel();
+    const inp = h('textarea.input', { rows: 3, placeholder: 'Что написать: «функция, которая парсит дату из строки», «обработчик команды /home для плагина»…' });
+    const go = (close) => {
+      const v = inp.value.trim(); if (!v) return; close();
+      W.ai.quick({ title: 'Код', prompt: 'Напиши код: ' + v + '. Учитывай язык, стиль и окружение файла. Ответь только кодом в одном блоке.', text: codeText().slice(0, 60000), apply: () => [{ label: 'Вставить в курсор', icon: 'down', run: (r) => { if (!x) throw new Error('Нет открытого файла'); x.t.ed.insert(unfence(r) + '\n', x.b, x.b); } }] });
+    };
+    const sh = W.sheet({ title: 'Написать код', body: inp, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Написать', kind: 'primary', icon: 'sparkles', onClick: go }] });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(sh.close); });
+  }
+  function codeAi() {
+    if (!W.ai) return null;
+    const R = (label = 'Заменить') => () => [{ label, icon: 'check', run: (r) => putCode('replace')(r) }];
+    return W.ai.button({ title: C.active ? C.active.rel : 'Код', text: codeText, actions: [
+      { label: 'Объяснить код', icon: 'info', prompt: 'Объясни, что делает этот код: общая идея, затем важные места. Коротко.' },
+      { label: 'Найти ошибки', icon: 'alert', prompt: 'Найди ошибки, уязвимости и опасные места в этом коде. Для каждой — строка, в чём проблема и как исправить.' },
+      { label: 'Исправить и улучшить', icon: 'check', prompt: 'Исправь ошибки и улучши этот код, не меняя поведение без необходимости. Ответь только итоговым кодом фрагмента в одном блоке.', apply: R() },
+      { label: 'Добавить комментарии', icon: 'edit', prompt: 'Добавь понятные комментарии к этому коду (на русском), сам код не меняй. Ответь только кодом в одном блоке.', apply: R() },
+      { label: 'Упростить', icon: 'layers', prompt: 'Упрости и сделай код читаемее, поведение сохрани. Ответь только кодом в одном блоке.', apply: R() },
+      { label: 'Написать код…', icon: 'plus', run: () => genSheet() },
+      { label: 'Написать тесты', icon: 'play', prompt: 'Напиши тесты для этого кода на подходящем для языка фреймворке. Только код.' },
+      { label: 'Ревью изменений (git)', icon: 'git', chat: true, prompt: () => 'Сделай ревью: вот что я поменял. Найди ошибки и что улучшить.\n\n' + (C.git && C.git.files ? 'Изменённые файлы: ' + C.git.files.map((f) => f.path || f.file || f).join(', ') : '') },
+    ] });
+  }
+  W.aiCtx.code = () => C.project ? { label: C.active ? C.active.rel : C.project.name, text: 'Открыт проект «' + C.project.name + '» (' + C.project.path + ')' + (C.active && C.active.ed ? '.\n' + codeText().slice(0, 50000) : '.'),
+    chips: [{ label: 'Объясни файл', prompt: 'Объясни, что делает открытый файл.' }, { label: 'Найди баги', prompt: 'Найди ошибки в открытом файле.' }, { label: 'Что улучшить?', prompt: 'Что улучшить в открытом коде?' }] } : null;
   function setSide(open, panel) {
     if (panel) C.side = panel;
     if (W.isPhone()) C.sideOpen = open;
@@ -683,7 +729,7 @@
   }
   function paintTabs() {
     if (!ui || !ui.tabs) return;
-    put(ui.tabs, ...C.tabs.map((t, i) => h('div.c-tab' + (t === C.active ? '.on' : '') + (t.kind === 'diff' ? '.diff' : ''), { role: 'tab', 'aria-selected': String(t === C.active), title: (t.rel || t.name) + (i < 9 ? ' · Alt+' + (i + 1) : ''), onclick: () => activate(t),
+    put(ui.tabs, ...C.tabs.map((t, i) => h('div.c-tab' + (t === C.active ? '.on' : '') + (t.kind === 'diff' ? '.diff' : ''), { role: 'tab', 'aria-selected': String(t === C.active), title: (t.rel || t.name) + (i < 9 ? ' · Alt+Shift+' + (i + 1) : ''), onclick: () => activate(t),
       onauxclick: (e) => { if (e.button === 1) closeTab(t); } },
     t.kind === 'diff' ? icon('layers', 'c-ic-sm') : h('span.c-fic.sm.lang-' + t.lang, extBadge(t.name)), h('span.ellipsis', t.name),
     h('button.c-x' + (t.dirty ? '.dirty' : ''), { type: 'button', 'aria-label': 'Закрыть', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('x')))));

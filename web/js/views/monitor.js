@@ -22,7 +22,7 @@
   let badgeTimer = null;
   /** счётчик упавших проверок в меню */
   W.refreshMonitorBadge = function () {
-    if (!W.user) return;
+    if (!W.user || W.isGuest()) return;
     api.get('monitor/status').then((s) => {
       const n = s.checks.down + s.alerts.crit;
       document.querySelectorAll('.nav-item[data-id="monitor"]').forEach((a) => {
@@ -47,7 +47,16 @@
     page.appendChild(h('div.hero',
       h('div', h('h2', 'Мониторинг'), h('p', 'Сервер, сайты и сервисы — тревоги прилетают в Telegram'), pills),
       h('div.spacer'),
+      W.ai ? W.ai.button({ label: 'Спросить ИИ', title: 'Сервер', text: '', actions: [
+        { label: 'Как дела у сервера?', icon: 'activity', chat: true, prompt: 'Проверь сервер: нагрузка, память, диск (и прогноз), процессы-обжоры, открытые инциденты, обновления безопасности. Коротко: всё ли в порядке и что сделать.' },
+        { label: 'Почему тормозит?', icon: 'cpu', chat: true, prompt: 'Сервер тормозит. Найди причину: посмотри процессы, нагрузку, память, диск и логи сервисов. Предложи решение.' },
+        { label: 'Чем забит диск?', icon: 'disk', chat: true, prompt: 'Разберись, чем занят диск на сервере (команды du/df через shell), и предложи, что можно безопасно почистить. Ничего не удаляй без моего разрешения.' },
+        { label: 'Проверка безопасности', icon: 'shieldCheck', chat: true, prompt: 'Проверь безопасность сервера: открытые порты, попытки входа по SSH, обновления безопасности, firewall. Что исправить в первую очередь?' },
+        { label: 'Настроить мониторинг', icon: 'plus', chat: true, prompt: 'Посмотри, какие сервисы и порты работают на сервере, и предложи, какие проверки мониторинга добавить. После моего «да» — добавь.' },
+      ] }) : null,
       h('button.btn.primary', { type: 'button', onclick: () => editCheck(null, () => W.go('#/m/monitor/checks')) }, icon('plus'), 'Добавить проверку')));
+    W.aiCtx.monitor = () => { const s = W.monitorStatus; return { label: 'Мониторинг', text: 'Открыт мониторинг, вкладка «' + tab + '».' + (s ? ' Проверок: ' + s.checks.total + ', упало: ' + s.checks.down + '; инцидентов: критических ' + s.alerts.crit + ', предупреждений ' + s.alerts.warn + '.' : ''),
+      chips: [{ label: 'Что с сервером?', prompt: 'Как сейчас сервер? Кратко.' }, { label: 'Разбери инциденты', prompt: 'Разбери открытые инциденты: причины и что сделать.' }, { label: 'Что почистить?', prompt: 'Чем забит диск и что можно почистить?' }] }; };
     const counts = {};
     page.appendChild(h('div.toolbar', h('nav.seg', { 'aria-label': 'Разделы мониторинга' }, TABS.map(([id, t, ic]) =>
       h('a' + (id === tab ? '.on' : ''), { href: '#/m/monitor/' + id }, icon(ic), t, (counts[id] = h('span.count', { hidden: true })))))));
@@ -69,7 +78,7 @@
     every(15000, status);
 
     ({ overview, checks, alerts, rules })[tab](body, every, status);
-    return { el: page, title: 'Мониторинг', destroy: () => timers.forEach(clearInterval) };
+    return { el: page, title: 'Мониторинг', destroy: () => { timers.forEach(clearInterval); delete W.aiCtx.monitor; } };
   };
 
   /* ================= обзор ================= */
@@ -202,6 +211,7 @@
         c.hbUrl && { icon: 'copy', label: 'Скопировать ссылку', onClick: () => W.copy(c.hbUrl, 'Ссылка скопирована') },
         c.kind === 'service' && { icon: 'note', label: 'Логи сервиса', onClick: () => logs(c) },
         c.kind === 'service' && { icon: 'zap', label: 'Перезапустить', onClick: () => restart(c) },
+        W.ai && { icon: 'sparkles', label: c.state === 'down' ? 'ИИ: почему упало и как поднять' : 'ИИ: разобрать проверку', onClick: () => W.ai.drawer({ fresh: true, send: true, prompt: (c.state === 'down' ? 'Проверка «' + c.name + '» упала. Выясни причину (логи, статус сервиса, порты) и предложи, как поднять.' : 'Разбери проверку «' + c.name + '»: стабильно ли работает, нормальное ли время ответа.'), context: { label: 'Проверка «' + c.name + '»', text: JSON.stringify({ id: c.id, name: c.name, kind: c.kind, target: c.target, state: c.state, lastError: c.lastError, lastMs: c.lastMs, up24: c.up24 }) } }) },
         '-',
         c.mutedUntil ? { icon: 'bell', label: 'Включить оповещения', onClick: () => mute(c, 0) } : { icon: 'bell', label: 'Заглушить на 1 час', onClick: () => mute(c, 60) },
         !c.mutedUntil && { icon: 'bell', label: 'Заглушить на сутки', onClick: () => mute(c, 1440) },
@@ -213,7 +223,7 @@
         h('div.chk-main',
           h('b', icon(k.icon), c.name, c.mutedUntil ? h('span.badge', { title: 'Заглушено до ' + new Date(c.mutedUntil).toLocaleString('ru-RU') }, '🔕') : null),
           h('span', c.kind === 'heartbeat' ? period(c.interval) + ' · ' + c.hbUrl : c.target + ' · ' + every_(c.interval)),
-          c.state === 'down' && c.lastError ? h('em', c.lastError) : null),
+          c.state === 'down' && c.lastError ? h('em', c.lastError, W.ai ? h('button.ai-btn.chk-ai', { type: 'button', title: 'ИИ: почему упало', onclick: () => W.ai.drawer({ fresh: true, send: true, prompt: 'Проверка «' + c.name + '» (' + c.target + ') упала с ошибкой: ' + c.lastError + '. Выясни причину и предложи, как поднять.' }) }, icon('sparkles'), h('span', 'Почему?')) : null) : null),
         h('div.ubar', { title: 'Последние проверки' }, bars),
         h('div.chk-stat', h('b', pctS(c.up24)), h('span', c.kind === 'heartbeat' ? stateText : fmtMs(c.lastMs) + ' · ' + stateText)),
         more);
@@ -332,7 +342,8 @@
         h('div', h('b', a.title), a.text ? h('p', a.text) : null,
           isOpen ? h('div.row', { style: { marginTop: '8px' } },
             h('button.btn.sm', { type: 'button', onclick: async () => { await api.post('monitor/mute', { key: a.key, minutes: 60 }); W.toast('Заглушено на час', 'ok'); load(); } }, icon('bell'), '1 ч'),
-            h('button.btn.sm', { type: 'button', onclick: async () => { await api.post('monitor/mute', { key: a.key, minutes: 1440 }); W.toast('Заглушено на сутки', 'ok'); load(); } }, icon('bell'), '24 ч')) : null),
+            h('button.btn.sm', { type: 'button', onclick: async () => { await api.post('monitor/mute', { key: a.key, minutes: 1440 }); W.toast('Заглушено на сутки', 'ok'); load(); } }, icon('bell'), '24 ч'),
+            W.ai ? h('button.ai-btn', { type: 'button', onclick: () => W.ai.drawer({ fresh: true, send: true, prompt: 'Инцидент: «' + a.title + '»' + (a.text ? ' — ' + a.text : '') + '. Объясни, что это значит, насколько опасно, найди причину на сервере и предложи, что сделать.' }) }, icon('sparkles'), h('span', 'Разобрать с ИИ')) : null) : null),
         h('div.when', h('b', when(a.ts)), h('div', lasting)));
     }
     async function load() {

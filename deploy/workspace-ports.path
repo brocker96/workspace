@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — следит за списком портов «Серверов»
+
+[Path]
+PathModified=/var/lib/workspace/ports.json
+Unit=workspace-ports.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Workspace: Redis для спам-фильтра почты (только unix-сокет)
+Before=rspamd.service
+
+[Service]
+User=_rspamd
+Group=_rspamd
+RuntimeDirectory=workspace-mail-redis
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/redis-server /etc/workspace-mail/redis.conf
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/workspace-mail-redis
+
+[Install]
+WantedBy=multi-user.target

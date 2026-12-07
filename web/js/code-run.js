@@ -252,7 +252,8 @@
       const m = mainTask();
       W.sheet({ title: 'Собранные файлы', body: arts.length ? h('div.cr-arts', arts.map((a) => h('div.cr-arow',
         h('div.tile-ic', icon('package')), h('div.grow', h('b.ellipsis', a.name), h('span.faint', W.bytes(a.size) + ' · ' + W.ago(a.mtime) + ' · ' + a.path.slice(P().path.length + 1))),
-        h('a.btn.sm', { href: '/api/files/raw?path=' + enc(a.path) + '&dl=1', download: a.name }, icon('download'), 'Скачать'))))
+        S.info && S.info.minecraft && W.srvDeployMenu ? h('button.btn.sm', { type: 'button', title: 'Положить в plugins/ сервера Minecraft', onclick: (e) => W.srvDeployMenu(e.currentTarget, a.path) }, icon('server'), h('span.hide-phone', 'В сервер')) : null,
+        h('a.btn.sm', { href: '/api/files/raw?path=' + enc(a.path) + '&dl=1', download: a.name }, icon('download'), h('span.hide-phone', 'Скачать')))))
         : h('p.muted', 'Пока ничего не собрано.'),
       actions: [{ label: 'Закрыть', kind: 'ghost' }, m ? { label: m.name, icon: 'play', kind: 'primary', onClick: (close) => { close(); runTask(m.id); } } : null].filter(Boolean) });
     }

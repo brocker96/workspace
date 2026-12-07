@@ -45,11 +45,40 @@ export const config = {
   telegramToken: get('TELEGRAM_BOT_TOKEN', ''),
   // адрес Bot API (для своего локального Bot API сервера или тестов)
   telegramApi: get('TELEGRAM_API', 'https://api.telegram.org').replace(/\/+$/, ''),
+  // домен за прокси Cloudflare (оранжевое облако): VPN тогда подключается к IP сервера, а не к домену
+  cloudflare: bool(get('WS_CLOUDFLARE', 'false')),
   trustProxy: bool(get('WS_TRUST_PROXY', domain ? 'true' : 'false')),
   dev: bool(get('WS_DEV', 'false')),
   // служба запуска кода (workspace-runner); пусто — раннер запускается дочерним процессом (разработка)
   runnerSocket: get('WS_RUNNER_SOCKET', ''),
   // языковой сервер Java (Eclipse JDT LS)
   jdtlsDir: get('WS_JDTLS_DIR', '/opt/workspace-tools/jdtls'),
+  // VPN (Xray): systemd — служба workspace-xray (ставит install.sh), child — дочерний процесс (разработка и тесты)
+  // почта (этап 7): имя сервера почты из install.sh --mail; WS_MAIL_SYNC — команда синхронизации для тестов и разработки
+  // (по умолчанию Workspace только пишет mail.json, а root-служба workspace-mail переносит его в Postfix и Dovecot)
+  mailHost: get('WS_MAIL_HOST', ''),
+  mailSync: get('WS_MAIL_SYNC', ''),
+  mailIp: get('WS_MAIL_IP', ''),
+  imapHost: get('WS_IMAP_HOST', '127.0.0.1'),
+  dnsServers: get('WS_DNS_SERVERS', ''),
+  mailSmtp: get('WS_MAIL_SMTP', '127.0.0.1:25'),
+  // контроллер Rspamd: обучение спам-фильтра кнопками «Спам / Не спам» (с 127.0.0.1 пароль не нужен)
+  mailRspamd: get('WS_MAIL_RSPAMD', 'http://127.0.0.1:11334'),
+  mailPollMs: +get('WS_MAIL_POLL_MS', 60000),
+  xrayMode: get('WS_XRAY', 'systemd'),
+  xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),
+  xrayApiPort: +get('WS_XRAY_API_PORT', 10085),
+  // только для тестов: пустить через VPN к этим портам 127.0.0.1 (по умолчанию Xray закрывает адреса самого сервера)
+  xrayAllowLocal: get('WS_XRAY_ALLOW_LOCAL', ''),
+  vpnTickMs: +get('WS_VPN_TICK_MS', 60000),
+  // шлюз (доступ к панели только через пропуск): WS_GATE_OFF=true — аварийно выключить, если сам себя запер;
+  // WS_WG_SYNC — команда синхронизации WireGuard для тестов и разработки (на сервере это root-служба workspace-wg);
+  // WS_PANEL_TARGET — куда Xray отправляет VPN-ключи с доступом к панели (Caddy на этом же сервере)
+  gateOff: bool(get('WS_GATE_OFF', 'false')),
+  wgSync: get('WS_WG_SYNC', ''),
+  gateTickMs: +get('WS_GATE_TICK_MS', 60000),
+  panelTarget: get('WS_PANEL_TARGET', '127.0.0.1:443'),
+  // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
+  vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });

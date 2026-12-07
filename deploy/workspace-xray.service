@@ -1,0 +1,31 @@
+[Unit]
+Description=Workspace — VPN (Xray: VLESS + Reality)
+After=network-online.target
+Wants=network-online.target
+# конфиг пишет Workspace и перезапускает службу сам; без лимита попыток, чтобы перезапуск всегда проходил
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=wsxray
+Group=wsxray
+Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
+ExecStart=/usr/local/bin/xray run -c /var/lib/workspace/xray/config.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

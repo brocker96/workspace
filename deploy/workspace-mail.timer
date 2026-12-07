@@ -1,0 +1,10 @@
+[Unit]
+Description=Workspace — раз в час: сертификат почты, порт 25, место ящиков
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+Unit=workspace-mail.service
+
+[Install]
+WantedBy=timers.target

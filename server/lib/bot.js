@@ -4,6 +4,12 @@ import { call, send, isAllowedChat, telegramReady, tg, keyboard } from './telegr
 import { logEvent } from './db.js';
 import * as M from './monitor.js';
 import * as sys from './system.js';
+import * as V from './vpn.js';
+import * as N from './notes.js';
+import * as T from './todo.js';
+import * as L from './learn.js';
+import * as AI from './ai.js';
+import * as G from './gate.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -12,7 +18,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['summary', 'Сводка за день'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['unlock', 'Открыть панель на 30 минут (шлюз)'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -109,21 +115,98 @@ function mutesText() {
     buttons: list.slice(0, 8).map((m) => [{ text: '🔔 Включить: ' + m.name.slice(0, 30), data: 'um:' + m.key }]),
   };
 }
-const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n\n' +
+/* ---------- VPN ---------- */
+const VPN_ICON = { ok: '⚪️', off: '⏸', limit: '⛔️', expired: '⌛️', user: '🚫' };
+async function vpnText() {
+  const o = await V.overview('');
+  const t = V.today();
+  const head = !o.installed ? '🛡 <b>VPN</b> · Xray не установлен' : !o.enabled ? '🛡 <b>VPN выключен</b>' : (o.running ? '🛡 <b>VPN работает</b>' : '🛡 <b>VPN не отвечает</b> 🔴') + ' · порт ' + o.port;
+  const lines = [head, 'Сегодня ↓ ' + bytes(t.down) + ' ↑ ' + bytes(t.up)];
+  if (o.devices.length) {
+    lines.push('', '<b>Устройства</b> (в сети ' + o.devices.filter((d) => d.online && d.status === 'ok').length + ' из ' + o.devices.length + ')');
+    for (const d of o.devices.slice(0, 30)) {
+      const icon = d.status === 'ok' ? (d.online ? '🟢' : '⚪️') : VPN_ICON[d.status];
+      const parts = [d.limit ? bytes(d.used) + ' из ' + bytes(d.limit) + (d.period === 'month' ? ' за месяц' : '') : bytes(d.up + d.down) + ' всего'];
+      if (d.expires) parts.push((d.status === 'expired' ? 'срок вышел ' : 'до ') + new Date(d.expires).toLocaleDateString('ru-RU', { timeZone: M.getMonitorSettings().tz, day: 'numeric', month: 'short' }));
+      if (d.status === 'limit') parts.push('лимит исчерпан');
+      lines.push(icon + ' ' + esc(d.name) + (d.guest ? ' <i>(' + esc(d.guest) + ')</i>' : '') + ' — ' + esc(parts.join(' · ')));
+    }
+  } else lines.push('', 'Устройств пока нет — добавь в Workspace → VPN');
+  if (o.nodes.length) lines.push('', '<b>Серверы</b>: ' + [(o.running ? '🟢 ' : '🔴 ') + esc(o.name), ...o.nodes.map((n) => (!n.enabled ? '⏸ ' : n.online ? '🟢 ' : n.state === 'installing' ? '🟡 ' : '🔴 ') + esc(n.name))].join(' · '));
+  return lines.join('\n');
+}
+/** кнопки: выключить/включить устройство (не больше 12), обновить */
+function vpnButtons() {
+  const list = V.devices().slice(0, 12).map(V.view);
+  const rows = [];
+  for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2).map((d) => ({ text: (d.disabled ? '▶️ ' : '⏸ ') + d.name.slice(0, 22), data: (d.disabled ? 've:' : 'vd:') + d.id })));
+  rows.push([{ text: '🔄 Обновить', data: 'cmd:vpn' }]);
+  return rows;
+}
+const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: await vpnText(), parse_mode: 'HTML', reply_markup: keyboard(vpnButtons()) }).catch(() => {});
+
+const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n' +
+  'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n' +
+  'ИИ — /ai вопрос или просьба: найдёт, создаст заметку или задачу, ответит. Опасное подтверждается в Workspace.\n' +
+  'Карточки — /cards: покажу вопрос, ответ — по кнопке, оценишь — придёт следующая.\n' +
+  'Задача — через /task: <code>/task Позвонить маме завтра в 18:00 !1 #дом</code> — в срок напомню.\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
 
-async function command(chat, cmd) {
+async function command(chat, cmd, args = '') {
   switch (cmd) {
     case 'start': case 'help': return send(chat, HELP);
     case 'status': return send(chat, statusText(), { buttons: statusButtons() });
     case 'checks': return send(chat, checksText(), { buttons: [[{ text: '🔄 Проверить все', data: 'ra' }]] });
     case 'alerts': return send(chat, alertsText());
     case 'top': return send(chat, await topText());
+    case 'vpn': return send(chat, await vpnText(), { buttons: vpnButtons() });
     case 'summary': return send(chat, M.buildSummary());
+    case 'today': {
+      const n = N.daily();
+      const text = n.enc ? '🔒 Заметка дня зашифрована — открой её в Workspace' : n.body.trim() || '(пока пусто)';
+      return send(chat, '📅 <b>' + esc(n.title) + '</b>\n\n' + esc(text.length > 3500 ? text.slice(0, 3500) + '…' : text));
+    }
+    case 'tasks': { const t = T.todayText(); return send(chat, t.text, { buttons: T.todayButtons(t.list) }); }
+    case 'task': case 'remind': {
+      if (!args) return send(chat, '✍️ Напиши задачу после команды, например:\n<code>/task Оплатить интернет в пятницу !1</code>\n<code>/task Тренировка по будням в 7 утра</code>\n<code>/task Купить подарок 25 декабря #дом @Семья</code>');
+      let t; try { t = T.create({ title: args }, { quick: true }); } catch (e) { return send(chat, '⚠️ ' + esc(e.message)); }
+      const when = [T.human(t.due), t.at].filter(Boolean).join(' ');
+      return send(chat, '✅ Задача: <b>' + esc(t.title) + '</b>' + (when ? '\n📅 ' + esc(when) + (t.at && t.notify ? ' — напомню' : '') : '') + (t.repeat ? ' 🔁' : ''),
+        { silent: true, buttons: [[{ text: '✅ Готово', data: 'td:' + t.id }, { text: '🗑 Удалить', data: 'tx:' + t.id }]] });
+    }
+    case 'cards': case 'learn': return sendCard(chat);
+    case 'ai': {
+      if (!args) return send(chat, 'Напиши вопрос после команды: <code>/ai что у меня на сегодня?</code>');
+      await call('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {});
+      let r;
+      try { r = await AI.ask(args, { ip: 'telegram' }); } catch (e) { return send(chat, '🤖 ' + esc(e.message)); }
+      const body = (r.text || (r.error ? '⚠️ ' + r.error : '…')).slice(0, 3800);
+      const extra = r.confirm ? '\n\n⏳ <b>Нужно подтверждение</b>: ' + esc(r.confirm.map((c) => c.name).join(', ')) + ' — открой Workspace → ИИ.' : '';
+      return send(chat, '🤖 ' + esc(body) + extra);
+    }
+    case 'unlock': {
+      if (!G.active()) return send(chat, '🔓 Шлюз выключен — панель и так открыта (вход по паролю и 2FA).');
+      // ссылку открывают с того устройства, которое надо пустить: сервер запомнит его IP на 30 минут
+      return send(chat, '🔑 <b>Аварийный вход</b>\nОткрой ссылку на устройстве, с которого хочешь зайти, — его IP пустят на 30 минут. Ссылка одноразовая и живёт 10 минут.\n\nВход всё равно по паролю и 2FA.',
+        { buttons: [[{ text: '🔓 Открыть панель', url: G.unlockLink() }]] });
+    }
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
   }
 }
+
+/* ---------- учёба: карточки в Telegram ---------- */
+const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+async function sendCard(chat) {
+  const q = L.queue({ limit: 1 }), c = q.cards[0];
+  if (!c) {
+    const g = L.game();
+    return send(chat, '🎉 <b>На сегодня всё!</b>' + (q.stats.tomorrow ? '\nЗавтра ждут ' + q.stats.tomorrow + ' карт.' : '') + (g.streak ? '\n🔥 Серия: ' + g.streak + ' дн.' : '') + '\n\nНовые карточки — в Workspace → Учёба или строками «вопрос :: ответ» в заметках.');
+  }
+  return send(chat, cardFront(c, q.stats.today), { silent: true, buttons: [[{ text: '👀 Показать ответ', data: 'lv:' + c.id }]] });
+}
+const cardFront = (c, left) => '🃏 <b>' + esc(cut(c.front, 1500)) + '</b>' + (c.hint ? '\n💡 <i>' + esc(cut(c.hint, 300)) + '</i>' : '') + '\n\n<i>' + esc(cut(c.title, 80)) + (c.status === 'new' ? ' · новая' : '') + (left ? ' · осталось ' + left : '') + '</i>';
+const cardBack = (c) => '🃏 <b>' + esc(cut(c.front, 1200)) + '</b>\n— — —\n' + esc(cut(c.back, 2000)) + (c.example ? '\n\n<i>' + esc(cut(c.example, 400)) + '</i>' : '');
 
 /* ---------- обработка ---------- */
 async function handle(u) {
@@ -131,8 +214,11 @@ async function handle(u) {
     const msg = u.message, chat = msg.chat.id, text = (msg.text || '').trim();
     if (!isAllowedChat(chat)) { if (/^\/start\b/.test(text)) await stranger(chat, msg.from); return; }
     const m = /^\/(\w+)(?:@\w+)?/.exec(text);
-    if (m) return command(chat, m[1].toLowerCase());
-    return send(chat, 'Пока я понимаю только команды — /help. Скоро сюда можно будет кидать заметки и задачи 😉');
+    if (m) return command(chat, m[1].toLowerCase(), text.slice(m[0].length).trim());
+    // обычный текст — в заметки («Входящие»); кнопка переносит его в заметку дня
+    const n = text ? N.fromTelegram(text) : null;
+    if (!n) return send(chat, 'Пришли текст — сохраню его в заметки. /help — что ещё я умею.');
+    return send(chat, '📝 В заметках, во «Входящих»: <b>' + esc(n.title) + '</b>', { silent: true, buttons: [[{ text: '📅 В заметку дня', data: 'nd:' + n.id }]] });
   }
   if (u.callback_query) {
     const q = u.callback_query, chat = q.message && q.message.chat && q.message.chat.id;
@@ -148,6 +234,51 @@ const checkIdOf = (key) => { const m = /^(?:check|ssl|svc):(\d+)$/.exec(key); re
 
 async function callback(q, chat, data) {
   let m;
+  if ((m = /^nd:(\d+)$/.exec(data))) {
+    let src; try { src = N.get(+m[1]); } catch { return 'Заметки уже нет'; }
+    if (src.deleted) return 'Заметка уже в корзине';
+    const day = N.daily();
+    if (day.enc) return 'Заметка дня зашифрована — дописать в неё отсюда нельзя';
+    const time = new Intl.DateTimeFormat('ru-RU', { timeZone: M.getMonitorSettings().tz, hour: '2-digit', minute: '2-digit' }).format(Date.now());
+    N.update(day.id, { body: day.body.replace(/\s*$/, '') + '\n\n- ' + time + ' ' + src.body.replace(/\n/g, '\n  ') + '\n' });
+    N.remove(src.id, { forever: true });
+    await editKeyboard(q, []);
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '📅 Дописал в заметку дня (' + day.title + ')' }).catch(() => {});
+    return '📅 В заметке дня';
+  }
+  // карточки: показать ответ, оценить
+  if ((m = /^lv:(\d+)$/.exec(data))) {
+    const c = L.queue({ limit: 500 }).cards.find((x) => x.id === +m[1]);
+    if (!c) { await editKeyboard(q, []); return 'Эту карточку уже повторил'; }
+    const names = ['Снова', 'Трудно', 'Хорошо', 'Легко'];
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: cardBack(c), parse_mode: 'HTML',
+      reply_markup: keyboard([[1, 2].map((g) => ({ text: names[g - 1] + ' · ' + c.preview[g], data: 'lg:' + c.id + ':' + g })), [3, 4].map((g) => ({ text: names[g - 1] + ' · ' + c.preview[g], data: 'lg:' + c.id + ':' + g }))]) }).catch(() => {});
+    return '';
+  }
+  if ((m = /^lg:(\d+):([1-4])$/.exec(data))) {
+    let r; try { r = L.review(+m[1], +m[2]); } catch (e) { await editKeyboard(q, []); return e.message; }
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: (+m[2] === 1 ? '🔁 ' : '✅ ') + esc(cut(r.front, 300)) + ' → ' + r.next, parse_mode: 'HTML' }).catch(() => {});
+    await sendCard(chat);
+    return '';
+  }
+  // задачи: готово, отложить, удалить
+  if ((m = /^td:(\d+)$/.exec(data))) {
+    let t; try { t = T.done(+m[1]); } catch { await editKeyboard(q, []); return 'Задачи уже нет'; }
+    if (q.message.text && q.message.text.startsWith('📋')) { const x = T.todayText(); await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: x.text, parse_mode: 'HTML', reply_markup: keyboard(T.todayButtons(x.list)) }).catch(() => {}); }
+    else await editKeyboard(q, []);
+    return t.next ? '✅ Готово! Следующий раз — ' + T.human(t.next) : '✅ Готово: ' + t.title;
+  }
+  if ((m = /^ts:(\d+):(\d+|t)$/.exec(data))) {
+    let t; try { t = T.snooze(+m[1], m[2] === 't' ? 'tomorrow' : +m[2]); } catch (e) { await editKeyboard(q, []); return e.message; }
+    await editKeyboard(q, []);
+    return m[2] === 't' ? '⏰ Напомню завтра в ' + t.at : '⏰ Напомню через ' + (m[2] === '60' ? 'час' : m[2] + ' мин');
+  }
+  if ((m = /^tx:(\d+)$/.exec(data))) {
+    try { T.remove(+m[1]); } catch { /* уже нет */ }
+    await editKeyboard(q, []);
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '🗑 Задача удалена' }).catch(() => {});
+    return 'Удалено';
+  }
   if ((m = /^m:(\d+):(.+)$/.exec(data))) {
     const until = M.mute(m[2], +m[1]);
     await editKeyboard(q, [[{ text: '🔔 Включить снова', data: 'um:' + m[2] }]]);
@@ -197,7 +328,23 @@ async function callback(q, chat, data) {
     return '';
   }
   if (data === 'top') { await send(chat, await topText(), { silent: true }); return ''; }
+  // VPN: выключить/включить устройство, +10 ГБ, обнулить счётчик, +30 дней
+  if ((m = /^v([devrlx]):(\d+)$/.exec(data))) {
+    const id = +m[2];
+    let d; try { d = V.deviceOf(id); } catch { return 'Устройство удалено'; }
+    const name = '«' + d.name + '»';
+    switch (m[1]) {
+      case 'd': await V.updateDevice(id, { disabled: true }, { detail: 'telegram' }); logEvent('vpn-device-off', { detail: d.name + ' (из Telegram)' }); await editVpn(q); return '⏸ ' + name + ' выключено';
+      case 'e': await V.updateDevice(id, { disabled: false }, { detail: 'telegram' }); logEvent('vpn-device-on', { detail: d.name + ' (из Telegram)' }); await editVpn(q); return '▶️ ' + name + ' включено';
+      case 'l': { const r = await V.addLimit(id, 10 * 1024 ** 3); await editKeyboard(q, null); return '➕ Лимит ' + name + ': ' + bytes(r.limit_bytes); }
+      case 'r': await V.updateDevice(id, { resetUsed: true }, { detail: 'telegram' }); await editKeyboard(q, null); return '♻️ Счётчик ' + name + ' обнулён';
+      case 'x': { const r = await V.extend(id, 30); await editKeyboard(q, null); return '➕ ' + name + ' до ' + new Date(r.expires).toLocaleDateString('ru-RU', { timeZone: M.getMonitorSettings().tz, day: 'numeric', month: 'long' }); }
+      default: return 'Кнопка устарела';
+    }
+  }
   if ((m = /^cmd:(\w+)$/.exec(data))) {
+    if (m[1] === 'vpn') { await editVpn(q); return 'Обновлено'; }
+    if (m[1] === 'tasks') { const x = T.todayText(); await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: x.text, parse_mode: 'HTML', reply_markup: keyboard(T.todayButtons(x.list)) }).catch(() => {}); return 'Обновлено'; }
     if (m[1] === 'status') { await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: statusText(), parse_mode: 'HTML', reply_markup: keyboard(statusButtons()) }).catch(() => {}); return 'Обновлено'; }
     await command(chat, m[1]);
     return '';

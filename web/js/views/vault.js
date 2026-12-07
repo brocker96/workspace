@@ -32,7 +32,7 @@
     if (!V.key) return;
     V.key = null; V.items.clear(); V.pwned.clear();
     if (!quiet) W.toast('Хранилище заблокировано', 'ok');
-    if (!quiet && /^#\/m\/vault/.test(location.hash)) W.go(location.hash.split('?')[0]);
+    if (!quiet && /^#\/m\/vault/.test(location.hash)) W.go(location.hash.split('?')[0], true);
   }
   W.vaultLock = lock;
   ['pointerdown', 'keydown'].forEach((e) => addEventListener(e, () => { V.lastActive = Date.now(); }, { passive: true, capture: true }));

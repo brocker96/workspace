@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — следит за списком ящиков почты
+
+[Path]
+PathModified=/var/lib/workspace/mail.json
+Unit=workspace-mail.service
+
+[Install]
+WantedBy=paths.target

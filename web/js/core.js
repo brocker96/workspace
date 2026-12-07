@@ -18,7 +18,8 @@
       else if (k === 'style' && typeof v === 'object') for (const s in v) { if (s.startsWith('--')) el.style.setProperty(s, v[s]); else el.style[s] = v[s]; }
       else if (k === 'dataset') Object.assign(el.dataset, v);
       else if (['value', 'checked', 'disabled', 'hidden', 'readOnly'].includes(k)) el[k] = v;
-      else el.setAttribute(k, v === true ? '' : v);
+      // draggable, spellcheck, contenteditable — перечислимые: им нужно именно "true", пустая строка их не включает
+      else el.setAttribute(k, v === true ? (['draggable', 'spellcheck', 'contenteditable'].includes(k) ? 'true' : '') : v);
     }
     return append(el, kids);
   }
@@ -97,6 +98,7 @@
     play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
     cube: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
   };
@@ -257,7 +259,8 @@
   }
 
   function query() { const i = location.hash.indexOf('?'); return new URLSearchParams(i >= 0 ? location.hash.slice(i + 1) : ''); }
-  const go = (hash) => { if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; };
+  // go(hash, true) — открыть и пересобрать экран, даже если вкладка раздела уже открыта
+  const go = (hash, fresh) => { if (fresh || location.hash === hash) W.goFresh = true; if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; };
 
   Object.assign(W, { h, append, clear, icon, logo, api, ApiError, toast, sheet, closeSheets, confirm, menu, bytes, plural, duration, ago, pct, copy, download, debounce, sparkline, passwordInput, query, go, isPhone });
 })();

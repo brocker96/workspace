@@ -72,6 +72,19 @@ fs.unlinkSync(path.join(DATA, 'files', 'наружу'));
 // отдача и Range
 let r = await raw('/api/files/raw?path=' + enc('/Документы/видео (1).bin'));
 ok(r.status === 200 && (await r.text()) === 'другое' && /attachment/.test(r.headers.get('content-disposition')), 'скачивание, неизвестный тип — attachment');
+// загрузка частями (как за Cloudflare): три части, проверка порядка и целостности
+{
+  const big = Buffer.alloc(250000); for (let i = 0; i < big.length; i++) big[i] = i % 251;
+  const id = 'chunktest0123456789ab', T = big.length, q = (o) => '&up=' + id + '&off=' + o + '&total=' + T;
+  ok((await up('/', 'chunks.bin', big.subarray(0, 100000), q(0))).have === 100000, 'часть 1 из 3 принята');
+  ok(await fails(() => up('/', 'chunks.bin', big.subarray(200000), q(200000)), 409), 'часть не по порядку — 409');
+  await up('/', 'chunks.bin', big.subarray(100000, 200000), q(100000));
+  const fin = await up('/', 'chunks.bin', big.subarray(200000), q(200000));
+  ok(fin.size === T && Buffer.compare(Buffer.from(await (await raw('/api/files/raw?path=' + enc(fin.path))).arrayBuffer()), big) === 0, 'файл из частей собран байт в байт');
+  ok(!fs.readdirSync(path.join(DATA, 'uploads')).length, 'временные части убраны');
+  ok(await fails(() => up('/', 'x.bin', 'abc', '&up=' + id + '&off=0&total=2'), 400), 'часть больше заявленного размера — 400');
+  fs.rmSync(path.join(DATA, 'files', 'chunks.bin'));
+}
 await up('/', 'pic.png', Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
 r = await raw('/api/files/raw?path=/pic.png');
 ok(/inline/.test(r.headers.get('content-disposition')) && r.headers.get('content-type') === 'image/png' && /sandbox/.test(r.headers.get('content-security-policy')), 'картинка inline, CSP sandbox');
