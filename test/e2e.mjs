@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hotp } from '../server/lib/auth.js';
+import zlib from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -263,6 +264,108 @@ await page.getByRole('button', { name: 'Открыть' }).click();
 await page.locator('.v-row').first().waitFor();
 ok(await page.locator('.v-row').count() === 8, 'разблокировка мастер-паролем');
 
+// файлы
+function png(w, hgt) {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (~c) >>> 0; };
+  const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(hgt, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < hgt; y++) { const r = [0]; for (let x = 0; x < w; x++) r.push(30 + (x * 200) / w, 60 + (y * 120) / hgt, 230); rows.push(Buffer.from(r)); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+await page.goto(URL + '/#/m/files');
+await page.getByText('Здесь пока пусто').waitFor();
+await page.locator('.hero').getByRole('button', { name: 'Папка' }).click();
+await page.getByPlaceholder('Новая папка').fill('Фото');
+await page.locator('.sheet').getByRole('button', { name: 'Создать' }).click();
+await page.locator('.f-row', { hasText: 'Фото' }).waitFor();
+let fc = page.waitForEvent('filechooser');
+await page.locator('.hero').getByRole('button', { name: 'Загрузить' }).click();
+await page.getByRole('menuitem', { name: 'Файлы' }).click();
+await (await fc).setFiles([
+  { name: 'закат.png', mimeType: 'image/png', buffer: png(320, 200) },
+  { name: 'горы.png', mimeType: 'image/png', buffer: png(200, 300) },
+  { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Первая строка\nвторая\n') },
+  { name: 'backup.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(2 * 1024 * 1024, 7) },
+]);
+await page.getByText('Загрузка завершена').waitFor();
+await page.locator('.f-row', { hasText: 'backup.bin' }).waitFor();
+ok(await page.locator('.f-row:not(.f-head)').count() === 5, 'загрузка нескольких файлов с прогрессом');
+await page.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.items.add(new File(['перетащили'], 'dropped.md', { type: 'text/markdown' }));
+  for (const t of ['dragenter', 'dragover', 'drop']) window.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true }));
+});
+await page.locator('.f-row', { hasText: 'dropped.md' }).waitFor();
+ok(true, 'загрузка перетаскиванием');
+await page.locator('.f-up').getByRole('button', { name: 'Закрыть' }).click();
+await shot(page, 'f1-list');
+
+await page.locator('.f-row', { hasText: 'notes.txt' }).click();
+await page.locator('.f-code').getByText('Первая строка').waitFor();
+await page.locator('.sheet').getByRole('button', { name: 'Править' }).click();
+const ed = page.locator('.f-editor');
+await ed.click();
+await page.keyboard.press('Control+End');
+await page.keyboard.type('третья — из браузера');
+await page.keyboard.press('Control+S');
+await page.getByText('Сохранено').first().waitFor();
+await page.locator('.f-edit-sheet').getByRole('button', { name: 'Сохранить' }).click();
+await page.locator('.f-edit-sheet').waitFor({ state: 'detached' });
+const txt = await (await page.request.get(URL + '/api/files/raw?path=' + encodeURIComponent('/notes.txt'))).text();
+ok(txt.endsWith('третья — из браузера'), 'правка текстового файла');
+
+await page.locator('.f-row', { hasText: 'закат.png' }).click();
+await page.locator('.f-pv-img').waitFor();
+ok(await page.locator('.f-pv-img').evaluate((i) => i.complete && i.naturalWidth === 320), 'превью картинки');
+await page.keyboard.press('ArrowRight');
+await page.waitForTimeout(200);
+await shot(page, 'f2-preview');
+await page.keyboard.press('Escape');
+
+await page.locator('.f-row', { hasText: 'закат.png' }).locator('.f-cb').check();
+await page.locator('.f-row', { hasText: 'горы.png' }).locator('.f-cb').check();
+ok((await page.locator('.f-selbar-in b').textContent()).startsWith('2'), 'выделение двух файлов');
+const dlp = page.waitForEvent('download');
+await page.locator('.f-selbar-in').getByRole('button', { name: 'ZIP' }).click();
+ok((await (await dlp).suggestedFilename()).endsWith('.zip'), 'скачивание выбранного ZIP-ом');
+await page.locator('.f-selbar-in').getByRole('button', { name: 'Переместить' }).click();
+await page.locator('.f-pick-row', { hasText: 'Фото' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Переместить сюда' }).click();
+await page.getByText('Перемещено').waitFor();
+ok(await page.locator('.f-row', { hasText: 'закат.png' }).count() === 0, 'перемещение в папку');
+await page.locator('.f-row', { hasText: 'Фото' }).click();
+await page.locator('.f-row', { hasText: 'закат.png' }).waitFor();
+await page.getByRole('button', { name: 'Вид' }).click();
+await page.locator('.f-tile img').first().waitFor();
+await page.waitForTimeout(300);
+await shot(page, 'f3-grid');
+await page.getByRole('button', { name: 'Вид' }).click();
+
+await page.locator('.f-crumbs a', { hasText: 'Хранилище' }).click();
+await page.locator('.f-row', { hasText: 'backup.bin' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'Ссылка для скачивания' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Создать ссылку' }).click();
+const shareUrl = (await page.locator('.f-url').textContent()).trim();
+await shot(page, 'f4-share');
+const shr = await fetch(shareUrl);
+ok(shr.status === 200 && (await shr.arrayBuffer()).byteLength === 2 * 1024 * 1024, 'файл скачивается по публичной ссылке без входа');
+await page.keyboard.press('Escape');
+
+await page.locator('.f-search').fill('гор');
+await page.locator('.f-row', { hasText: 'горы.png' }).waitFor();
+ok(await page.locator('.f-row:not(.f-head)').count() === 1, 'поиск по подпапкам');
+await page.locator('.f-search').fill('');
+await page.locator('.f-row', { hasText: 'notes.txt' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'В корзину' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'В корзину' }).click();
+await page.getByText('Перенесено в корзину').waitFor();
+await page.getByRole('link', { name: 'Корзина' }).click();
+await page.getByRole('button', { name: 'Вернуть' }).click();
+await page.getByText('Корзина пуста').waitFor();
+ok(true, 'файловая корзина: удаление и восстановление');
+
 // выход и вход заново
 await page.locator('.side-foot .icon-btn').click();
 await page.getByRole('menuitem', { name: 'Выйти' }).click();
@@ -328,6 +431,16 @@ await shot(pp, 'v8-phone-item');
 await pp.goto(URL + '/#/m/vault/health');
 await pp.locator('.v-score-n').waitFor();
 await shot(pp, 'v9-phone-health');
+await pp.goto(URL + '/#/m/files');
+await pp.locator('.f-row', { hasText: 'notes.txt' }).waitFor();
+await pp.waitForTimeout(300);
+await shot(pp, 'f5-phone-files');
+ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'телефон: файлы без горизонтальной прокрутки');
+await pp.goto(URL + '/#/m/files/browse?path=' + encodeURIComponent('/Фото'));
+await pp.locator('.f-row', { hasText: 'закат.png' }).click();
+await pp.locator('.f-pv-img').waitFor();
+await pp.waitForTimeout(400);
+await shot(pp, 'f6-phone-preview');
 const pl = await phone.newPage();
 await phone.clearCookies();
 await pl.goto(URL + '/#/');

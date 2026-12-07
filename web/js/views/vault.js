@@ -237,7 +237,7 @@
     const wide = () => matchMedia('(min-width: 1100px)').matches;
     let q = '', type = localStorage.getItem('ws:vaultType') || '', sort = localStorage.getItem('ws:vaultSort') || 'name';
     let selected = W.query().get('id');
-    const search = h('input.input.v-search', { type: 'search', placeholder: 'Поиск: название, логин, сайт, тег…', 'aria-label': 'Поиск', autocomplete: 'off', spellcheck: 'false' });
+    const search = h('input.input.v-search', { type: 'search', placeholder: W.isPhone() ? 'Поиск по записям' : 'Поиск: название, логин, сайт, тег…', 'aria-label': 'Поиск', autocomplete: 'off', spellcheck: 'false' });
     const types = h('div.chips.v-types', [['', 'Все типы']].concat(Object.entries(TYPES).map(([k, t]) => [k, t.many])).map(([k, t]) =>
       h('button.chip' + (k === type ? '.on' : ''), { type: 'button', dataset: { k }, onclick: () => { type = k; localStorage.setItem('ws:vaultType', k); types.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
     const sortSel = h('select.input.sm.v-sort', { 'aria-label': 'Сортировка', onchange: (e) => { sort = e.target.value; localStorage.setItem('ws:vaultSort', sort); draw(); } },

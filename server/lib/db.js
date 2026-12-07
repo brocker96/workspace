@@ -87,6 +87,13 @@ const MIGRATIONS = [
      updated INTEGER NOT NULL,
      deleted INTEGER                   -- NULL — не в корзине
    );`,
+  // #3 — этап 4: файлы — корзина и ссылки для скачивания
+  `CREATE TABLE file_trash (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, orig TEXT NOT NULL, dir INTEGER NOT NULL, size INTEGER, ts INTEGER NOT NULL
+   );
+   CREATE TABLE file_shares (
+     token TEXT PRIMARY KEY, path TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER, max INTEGER, count INTEGER NOT NULL DEFAULT 0, last INTEGER
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

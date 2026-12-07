@@ -6,6 +6,7 @@ import { sessionFromToken, cookieName, setupToken, hasOwner } from './lib/auth.j
 import { registerApi } from './routes/api.js';
 import { registerMonitor } from './routes/monitor.js';
 import { registerVault } from './routes/vault.js';
+import { registerFiles, serveShare } from './routes/files.js';
 import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 
@@ -13,6 +14,7 @@ const r = router();
 registerApi(r);
 registerMonitor(r);
 registerVault(r);
+registerFiles(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -26,6 +28,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(okHb ? 200 : 404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(okHb ? 'OK\n' : 'Unknown\n');
     }
+    // публичные ссылки на файлы
+    if (p.startsWith('/s/') && (req.method === 'GET' || req.method === 'HEAD')) return await serveShare(req, res, p.slice(3), clientIp(req));
     if (p.startsWith('/api/')) {
       const m = r.match(req.method, p);
       if (!m) return json(res, 404, { error: 'Нет такого метода API' });
@@ -36,7 +40,7 @@ const server = http.createServer(async (req, res) => {
         req, res, params: m.params, query: url.searchParams, ip: clientIp(req), ua: req.headers['user-agent'] || '',
         user: sessionFromToken(parseCookies(req)[cookieName()]),
         setCookie: (c) => cookies.push(c),
-        body: req.method === 'GET' ? {} : await readJson(req),
+        body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req),
       };
       if (!m.route.opts.public && !ctx.user) return json(res, 401, { error: 'Нужно войти', code: 'auth' });
       const out = await m.route.handler(ctx);

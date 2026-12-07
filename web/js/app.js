@@ -159,6 +159,7 @@
     [['http', 'Добавить сайт'], ['tcp', 'Добавить порт'], ['service', 'Добавить сервис'], ['heartbeat', 'Добавить heartbeat для cron']]
       .forEach(([k, l]) => list.push({ group: 'Мониторинг', icon: 'plus', label: l, run: () => W.addCheck(k) }));
     list.push({ group: 'Мониторинг', icon: 'send', label: 'Отправить сводку в Telegram', run: () => api.post('monitor/summary/send').then(() => W.toast('Сводка отправлена', 'ok'), (e) => W.toast(e.message, 'bad')) });
+    if (W.filesCommands) list.push(...W.filesCommands());
     if (W.vaultCommands) list.push(...W.vaultCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
