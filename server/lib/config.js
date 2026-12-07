@@ -61,6 +61,8 @@ export const config = {
   mailIp: get('WS_MAIL_IP', ''),
   imapHost: get('WS_IMAP_HOST', '127.0.0.1'),
   dnsServers: get('WS_DNS_SERVERS', ''),
+  mailSmtp: get('WS_MAIL_SMTP', '127.0.0.1:25'),
+  mailPollMs: +get('WS_MAIL_POLL_MS', 60000),
   xrayMode: get('WS_XRAY', 'systemd'),
   xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),
   xrayApiPort: +get('WS_XRAY_API_PORT', 10085),

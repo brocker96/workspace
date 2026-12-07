@@ -57,7 +57,7 @@ try {
   const sheet = () => page.locator('.sheet').last();
   const btn = (t) => sheet().getByRole('button', { name: t, exact: true });
 
-  await page.goto(BASE + '/#/m/mail');
+  await page.goto(BASE + '/#/m/mail/admin');
   await page.locator('.vpn-status', { hasText: 'Почта работает' }).waitFor();
   ok(await page.locator('.pill', { hasText: 'mail.example.test' }).count() === 1, 'статус: почта работает, имя сервера');
   ok(await page.locator('.vpn-warn', { hasText: 'Временный сертификат' }).count() === 1, 'предупреждение о временном сертификате');
@@ -113,7 +113,7 @@ try {
   const ph = await browser.newContext({ ...require('playwright').devices['iPhone 13'] });
   await ph.addCookies([{ name: cookie.split('=')[0], value: cookie.split('=').slice(1).join('='), url: BASE }]);
   const pp = await ph.newPage(); pp.on('pageerror', (e) => errs.push(e.message));
-  await pp.goto(BASE + '/#/m/mail');
+  await pp.goto(BASE + '/#/m/mail/admin');
   await pp.locator('.mail-boxes', { hasText: 'me@example.test' }).waitFor();
   const over = await pp.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   ok(over <= 1, 'на телефоне ничего не вылезает по ширине');

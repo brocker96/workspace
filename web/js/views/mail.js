@@ -15,12 +15,13 @@
   const pl = (n, a, b, c) => n + ' ' + W.plural(n, [a, b, c]);
   const inp = (props = {}) => h('input.input', { spellcheck: 'false', autocapitalize: 'off', ...props });
 
-  W.modViews.mail = function () {
+  /** управление: домены, ящики, пересылки, DNS */
+  W.mailAdmin = function () {
     const page = h('div.page.mail-page');
     const top = h('div'), doms = h('div.glass.card.mail-card.mail-doms'), boxes = h('div.glass.card.mail-card.mail-boxes'), als = h('div.glass.card.mail-card.mail-als');
     let st = null, timer = null;
     const addBtn = h('button.btn.primary', { type: 'button', onclick: () => boxSheet() }, icon('plus'), 'Новый ящик');
-    page.append(h('div.hero', h('div', h('h2', 'Почта'), h('p', 'Свой почтовый сервер: ящики вида имя@домен, пересылки и подсказки по DNS, чтобы письма не падали в спам.')), h('div.spacer'), addBtn),
+    page.append(W.mailTabs('admin'), h('div.hero', h('div', h('h2', 'Почта'), h('p', 'Свой почтовый сервер: ящики вида имя@домен, пересылки и подсказки по DNS, чтобы письма не падали в спам.')), h('div.spacer'), addBtn),
       top, doms, boxes, als);
 
     const act = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) W.toast(okMsg, 'ok'); await load(); return r; } catch (e) { W.toast(e.message, 'bad'); return null; } };

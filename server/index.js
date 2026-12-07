@@ -19,6 +19,7 @@ import { registerVpn, serveSub } from './routes/vpn.js';
 import { startVpn } from './lib/vpn.js';
 import { registerMail } from './routes/mail.js';
 import { startMail } from './lib/mail.js';
+import { startWebmail } from './lib/webmail.js';
 
 const r = router();
 registerApi(r);
@@ -58,7 +59,7 @@ const server = http.createServer(async (req, res) => {
         req, res, params: m.params, query: url.searchParams, ip: clientIp(req), ua: req.headers['user-agent'] || '',
         user: sessionFromToken(parseCookies(req)[cookieName()]),
         setCookie: (c) => cookies.push(c),
-        body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req),
+        body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req, m.route.opts.limit),
       };
       if (!m.route.opts.public && !ctx.user) return json(res, 401, { error: 'Нужно войти', code: 'auth' });
       // гость: только белый список (свои серверы и их файлы), владелец — всё
@@ -90,6 +91,7 @@ server.listen(config.port, config.host, () => {
   startSupervisor();
   startVpn();
   startMail();
+  startWebmail();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {
