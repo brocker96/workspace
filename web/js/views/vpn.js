@@ -24,15 +24,20 @@
   W.modViews.vpn = function () {
     const page = h('div.page.vpn-page');
     const top = h('div');
+    const nodesBox = h('div.glass.card.vpn-nodes');
     const list = h('div.glass.card.vpn-list');
-    let st = null, timer = null;
+    let st = null, timer = null, fast = null;
     page.append(h('div.hero', h('div', h('h2', 'VPN'), h('p', 'Свой Xray: VLESS + Reality. Отдельный ключ для каждого устройства — отключается одним нажатием.')), h('div.spacer'),
-      h('button.btn.primary', { type: 'button', onclick: () => addSheet() }, icon('plus'), 'Новое устройство')), top, list);
+      h('button.btn.primary', { type: 'button', onclick: () => addSheet() }, icon('plus'), 'Новое устройство')), top, nodesBox, list);
 
     async function load() {
       try { st = await api.get('vpn'); } catch (e) { top.replaceChildren(h('p.muted', e.message)); return; }
-      renderTop(); renderList();
+      renderTop(); renderNodes(); renderList();
+      // пока узел ставится — обновляем чаще
+      clearTimeout(fast);
+      if (st.nodes.some((n) => n.state === 'installing')) fast = setTimeout(() => { if (!document.querySelector('.overlay')) load(); }, 2000);
     }
+    const nodeName = (id) => (id === 0 ? st.name : (st.nodes.find((n) => n.id === id) || {}).name || '—');
     const act = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) W.toast(okMsg, 'ok'); await load(); return r; } catch (e) { W.toast(e.message, 'bad'); return null; } };
 
     function renderTop() {
@@ -79,6 +84,7 @@
         const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + d.name, onclick: () => W.menu(more, [
           { icon: 'qr', label: 'Подключить', onClick: () => connect(d.id) },
           { icon: 'edit', label: 'Переименовать', onClick: () => renameSheet(d) },
+          st.nodes.length ? { icon: 'server', label: 'Серверы', onClick: () => deviceNodesSheet(d) } : null,
           { icon: d.disabled ? 'play' : 'stop', label: d.disabled ? 'Включить' : 'Отключить', onClick: () => act(() => api.put('vpn/devices/' + d.id, { disabled: !d.disabled }), d.disabled ? 'Устройство включено' : 'Устройство отключено') },
           { icon: 'refresh', label: 'Новый ключ и ссылка', onClick: async () => {
             if (!(await W.confirm('Новый ключ для «' + d.name + '»?', 'Старая ссылка и ключ перестанут работать — на устройстве нужно будет добавить VPN заново. Делай так, если ссылка могла утечь.', 'Выпустить новый'))) return;
@@ -93,10 +99,107 @@
         return h('div.li.vpn-li' + (d.disabled ? '.off' : ''),
           h('div.li-ic' + (d.disabled ? '.bad' : d.online ? '.ok' : ''), icon(ic)),
           h('div.li-main', h('b', d.name, d.disabled ? h('span.badge.bad', 'отключено') : d.online ? h('span.badge.ok', 'в сети') : null),
-            h('span', pl + ' · ↓ ' + W.bytes(d.down) + ' ↑ ' + W.bytes(d.up) + ' · ' + seenText(d))),
+            h('span', pl + ' · ↓ ' + W.bytes(d.down) + ' ↑ ' + W.bytes(d.up) + ' · ' + seenText(d) + (d.nodes && st.nodes.length ? ' · только: ' + (d.nodes.map(nodeName).join(', ') || 'нигде') : ''))),
           h('button.btn.sm', { type: 'button', 'aria-label': 'Подключить', onclick: () => connect(d.id) }, icon('qr'), h('span.vpn-hide-m', 'Подключить')),
           more);
       }));
+    }
+
+    /* ---------- серверы: этот и свои узлы ---------- */
+    const NODE_STATE = { installing: ['ставится…', 'warn'], ready: ['работает', 'ok'], error: ['ошибка', 'bad'], new: ['новый', ''] };
+    function renderNodes() {
+      const head = h('div.card-head', h('div.card-title', icon('server'), 'Серверы'), h('div.spacer'),
+        h('button.btn.sm', { type: 'button', onclick: () => nodeSheet() }, icon('plus'), 'Добавить сервер'));
+      const mainLive = st.enabled && st.running;
+      const rows = [h('div.li.vpn-node',
+        h('div.li-ic' + (mainLive ? '.ok' : ''), icon('vpn')),
+        h('div.li-main', h('b', st.name, h('span.badge' + (mainLive ? '.ok' : ''), mainLive ? 'работает' : st.enabled ? 'не отвечает' : 'выключен')),
+          h('span', 'этот сервер · ' + (st.host || st.hostAuto) + ':' + st.port)),
+        h('span.li-side', 'Workspace'))];
+      for (const n of st.nodes) {
+        let [txt, cls] = NODE_STATE[n.state] || [n.state, ''];
+        if (n.state === 'ready' && !n.enabled) [txt, cls] = ['выключен', ''];
+        else if (n.state === 'ready' && !n.online) [txt, cls] = ['не отвечает', 'bad'];
+        const hl = n.health;
+        const load = hl ? 'нагрузка ' + Math.round((hl.load1 / (hl.cpus || 1)) * 100) + '% · память ' + Math.round((1 - hl.memAvail / (hl.memTotal || 1)) * 100) + '%' : '';
+        const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + n.name, onclick: () => W.menu(more, [
+          { icon: 'settings', label: 'Настройки', onClick: () => nodeSettingsSheet(n) },
+          n.state === 'ready' ? { icon: n.enabled ? 'stop' : 'play', label: n.enabled ? 'Выключить' : 'Включить', onClick: () => act(() => api.put('vpn/nodes/' + n.id, { enabled: !n.enabled }), n.enabled ? 'Узел выключен' : 'Узел включён') } : null,
+          { icon: 'refresh', label: 'Переустановить', onClick: () => reinstallSheet(n) },
+          /ключ SSH узла изменился/i.test(n.error || '') ? { icon: 'key', label: 'Доверять новому ключу SSH', onClick: async () => {
+            if (await W.confirm('Доверять новому ключу?', 'Делай так, только если сам переустанавливал этот сервер. Иначе это может быть подмена.', 'Доверять')) act(() => api.post('vpn/nodes/' + n.id + '/forget-hostkey'), 'Ключ сброшен — переустанови узел');
+          } } : null,
+          '-',
+          { icon: 'trash', label: 'Удалить', danger: true, onClick: () => removeNodeSheet(n) },
+        ]) }, icon('more'));
+        rows.push(h('div.li.vpn-node',
+          h('div.li-ic' + (cls === 'ok' ? '.ok' : cls === 'bad' ? '.bad' : ''), icon('server')),
+          h('div.li-main', h('b', n.name, h('span.badge' + (cls ? '.' + cls : ''), txt)),
+            h('span', n.host + ':' + n.port + (n.state === 'ready' ? ' · ↓ ' + W.bytes(n.down) + ' ↑ ' + W.bytes(n.up) + (load ? ' · ' + load : '') : '')),
+            n.error ? h('span.vpn-err', n.error) : null),
+          h('span.li-side.vpn-hide-m', n.version ? 'Xray ' + n.version : ''),
+          more));
+      }
+      if (!st.nodes.length) rows.push(h('p.muted.small.vpn-nodes-hint', 'Есть ещё серверы? Добавь их — они станут точками выхода в другие страны с теми же устройствами и ссылками: в Hiddify появится список серверов.'));
+      nodesBox.replaceChildren(head, ...rows);
+    }
+    function nodeSheet() {
+      const f = (ph, props = {}) => h('input.input', { placeholder: ph, spellcheck: 'false', autocapitalize: 'off', ...props });
+      const name = f('Нидерланды', { maxlength: 40 }), hostI = f('203.0.113.10'), pass = W.passwordInput({ placeholder: 'пароль root', autocomplete: 'off' });
+      const sshPort = f('22', { type: 'number', value: 22 }), user = f('root', { value: 'root' }), port = f('8443', { type: 'number', value: 8443 }), sni = f(st.sni, { value: st.sni });
+      W.sheet({ title: 'Добавить сервер', body: [
+        h('p.muted.small', 'Ubuntu 22.04 или 24.04 с доступом root. Workspace сам поставит туда Xray и будет им управлять, твои устройства получат этот сервер в своих ссылках.'),
+        h('label.field', h('span', 'Название'), name, h('span.faint', 'Так он будет называться в Hiddify. Можно с флагом: 🇳🇱 Амстердам')),
+        h('label.field', h('span', 'IP сервера'), hostI),
+        h('label.field', h('span', 'Пароль root'), pass, h('span.faint', 'Нужен один раз: Workspace положит на сервер свой SSH-ключ и дальше входит им. Пароль нигде не сохраняется.')),
+        h('details.vpn-more', h('summary', 'Без пароля (вход только по ключу)'),
+          h('p.muted.small', 'Добавь на сервере в /root/.ssh/authorized_keys эту строку и оставь пароль пустым:'),
+          h('div.secret', h('span.mono', st.sshKey), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ключ', onclick: () => W.copy(st.sshKey, 'Ключ скопирован') }, icon('copy')))),
+        h('details.vpn-more', h('summary', 'Дополнительно'),
+          h('div.vpn-grid2', h('label.field', h('span', 'Порт SSH'), sshPort), h('label.field', h('span', 'Пользователь'), user),
+            h('label.field', h('span', 'Порт VPN'), port), h('label.field', h('span', 'Маскировка (SNI)'), sni)))],
+      actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Добавить', kind: 'primary', onClick: async (close) => {
+        try {
+          const r = await api.post('vpn/nodes', { name: name.value.trim(), host: hostI.value.trim(), password: pass.input.value, sshPort: +sshPort.value, user: user.value.trim(), port: +port.value, sni: sni.value.trim() });
+          close(); W.toast('Вход есть — ставлю Xray на «' + r.node.name + '», это пара минут', 'ok'); load();
+        } catch (e) { W.toast(e.message, 'bad'); }
+      } }] });
+    }
+    function nodeSettingsSheet(n) {
+      const name = h('input.input', { value: n.name, maxlength: 40 });
+      const port = h('input.input.mono', { type: 'number', min: 1024, max: 65535, value: n.port });
+      const sni = h('input.input.mono', { value: n.sni, spellcheck: 'false', autocapitalize: 'off' });
+      W.sheet({ title: 'Сервер «' + n.name + '»', body: [
+        h('label.field', h('span', 'Название'), name),
+        h('label.field', h('span', 'Порт VPN'), port, h('span.faint', 'ufw на сервере откроет его сам.')),
+        h('label.field', h('span', 'Маскировка (SNI)'), sni),
+        h('p.muted.small', n.host + ' · SSH ' + n.user + '@' + n.host + ':' + n.sshPort + (n.hostkey ? ' · ключ ' + n.hostkey.slice(0, 22) + '…' : ''))],
+      actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
+        if (await act(() => api.put('vpn/nodes/' + n.id, { name: name.value, port: +port.value, sni: sni.value }), 'Сохранено')) close();
+      } }] });
+    }
+    function reinstallSheet(n) {
+      const pass = W.passwordInput({ placeholder: 'можно пусто — войду своим ключом', autocomplete: 'off' });
+      W.sheet({ title: 'Переустановить «' + n.name + '»', body: [h('p.muted.small', 'Обновлю агент и Xray, заново применю настройки и ключи устройств.'), h('label.field', h('span', 'Пароль root'), pass)],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Переустановить', kind: 'primary', onClick: async (close) => { if (await act(() => api.post('vpn/nodes/' + n.id + '/reinstall', { password: pass.input.value }), 'Ставлю заново…')) close(); } }] });
+    }
+    function removeNodeSheet(n) {
+      const wipe = h('input', { type: 'checkbox', checked: n.state === 'ready' });
+      W.sheet({ title: 'Удалить «' + n.name + '»?', body: [h('p', 'Устройства перестанут видеть этот сервер в своих ссылках.'),
+        h('label.check', wipe, h('span', 'Убрать Xray и правило ufw с самого сервера'))],
+      actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Удалить', kind: 'danger', onClick: async (close) => { if (await act(() => api.del('vpn/nodes/' + n.id + (wipe.checked ? '?wipe=1' : '')), 'Сервер удалён')) close(); } }] });
+    }
+    function deviceNodesSheet(d) {
+      const all = [{ id: 0, name: st.name }, ...st.nodes.map((n) => ({ id: n.id, name: n.name }))];
+      const any = h('input', { type: 'checkbox', checked: !d.nodes });
+      const boxes = all.map((x) => ({ x, el: h('input', { type: 'checkbox', checked: !d.nodes || d.nodes.includes(x.id), disabled: !d.nodes }) }));
+      any.addEventListener('change', () => boxes.forEach((b) => { b.el.disabled = any.checked; if (any.checked) b.el.checked = true; }));
+      W.sheet({ title: 'Серверы для «' + d.name + '»', body: [
+        h('label.check', any, h('span', 'Все серверы, и новые тоже')),
+        h('div.vpn-node-checks', boxes.map((b) => h('label.check', b.el, h('span', b.x.name))))],
+      actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
+        if (await act(() => api.put('vpn/devices/' + d.id, { nodes: any.checked ? null : boxes.filter((b) => b.el.checked).map((b) => b.x.id) }), 'Сохранено')) close();
+      } }] });
     }
 
     /* ---------- новое устройство ---------- */
@@ -157,7 +260,8 @@
           steps),
         h('details.vpn-more', h('summary', 'Для других клиентов'),
           h('p.muted.small', 'v2rayN, v2rayNG, Streisand, Happ, NekoBox и другие тоже понимают эту ссылку-подписку. Или ключ напрямую:'),
-          h('div.secret', h('span.mono', r.vless), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ключ', onclick: () => W.copy(r.vless, 'Ключ скопирован') }, icon('copy'))),
+          (r.links || []).map((l) => [r.links.length > 1 ? h('div.faint.small.vpn-lname', l.name) : null,
+            h('div.secret', h('span.mono', l.link), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ключ ' + l.name, onclick: () => W.copy(l.link, 'Ключ скопирован') }, icon('copy')))]),
           h('div.row.wrap', { style: { marginTop: '10px' } },
             h('a.btn.sm.ghost', { href: r.sub, target: '_blank', rel: 'noopener' }, icon('link'), 'Страница устройства'),
             h('a.btn.sm.ghost', { href: r.sub + '?format=json', download: 'workspace-vpn.json' }, icon('download'), 'Конфиг Xray (Linux)'))),
@@ -172,19 +276,21 @@
       const host = h('input.input.mono', { value: st.host, placeholder: st.hostAuto + ' (сам)', spellcheck: 'false', autocapitalize: 'off' });
       const target = h('input.input.mono', { value: st.target, placeholder: 'как у маскировки: ' + st.sni + ':443', spellcheck: 'false', autocapitalize: 'off' });
       const chips = h('div.row.wrap', ['www.microsoft.com', 'www.apple.com', 'dl.google.com', 'www.samsung.com', 'www.nvidia.com'].map((s) => h('button.btn.sm.ghost', { type: 'button', onclick: () => { sni.value = s; } }, s)));
+      const mname = h('input.input', { value: st.name, maxlength: 40 });
       W.sheet({ title: 'Настройки VPN', body: [
+        h('label.field', h('span', 'Название этого сервера'), mname, h('span.faint', 'Видно в Hiddify, когда серверов несколько.')),
         h('label.field', h('span', 'Порт'), port, h('span.faint', 'Отдельный порт TCP — ufw откроет его сам. Порт 443 занят сайтом Workspace.')),
         h('label.field', h('span', 'Маскировка (SNI)'), sni, chips, h('span.faint', 'Сайт, под который маскируется VPN: снаружи соединение выглядит как HTTPS к нему. Нужен сайт с TLS 1.3, доступный из твоей страны.')),
         h('label.field', h('span', 'Адрес для устройств'), host, h('span.faint', st.cloudflare ? 'Домен за Cloudflare, поэтому по умолчанию — IP сервера: VPN через оранжевое облако не ходит.' : 'Домен или IP этого сервера. Если домен за Cloudflare (оранжевое облако) — впиши IP.')),
         h('details.vpn-more', h('summary', 'Дополнительно'), h('label.field', h('span', 'Куда отвечать чужим (target)'), target)),
         h('p.muted.small', 'Устройства подхватят изменения сами при обновлении подписки (Hiddify — раз в 12 часов или кнопкой ↻).')],
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
-        if (await act(() => api.put('vpn', { port: +port.value, sni: sni.value, host: host.value, target: target.value }), 'Сохранено, Xray перезапущен')) close();
+        if (await act(() => api.put('vpn', { name: mname.value, port: +port.value, sni: sni.value, host: host.value, target: target.value }), 'Сохранено, Xray перезапущен')) close();
       } }] });
     }
 
     load();
     timer = setInterval(() => { if (!document.hidden && !document.querySelector('.overlay')) load(); }, 10000);
-    return { el: page, title: 'VPN', destroy: () => clearInterval(timer), onShow: load };
+    return { el: page, title: 'VPN', destroy: () => { clearInterval(timer); clearTimeout(fast); }, onShow: load };
   };
 })();

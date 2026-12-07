@@ -141,6 +141,32 @@ const MIGRATIONS = [
      fetched INTEGER,                    -- когда клиент последний раз обновил подписку
      created INTEGER NOT NULL
    );`,
+  // #8 — этап 6d: VPN-узлы — свои серверы как дополнительные точки выхода (Workspace управляет ими по SSH).
+  // nodes у устройства: JSON-список узлов, где оно может подключаться (0 — этот сервер), NULL — везде
+  `CREATE TABLE vpn_nodes (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     host TEXT NOT NULL,
+     ssh_port INTEGER NOT NULL DEFAULT 22,
+     ssh_user TEXT NOT NULL DEFAULT 'root',
+     hostkey TEXT,                       -- отпечаток SSH-ключа узла (запоминается при добавлении)
+     port INTEGER NOT NULL DEFAULT 8443,
+     sni TEXT NOT NULL,
+     target TEXT NOT NULL DEFAULT '',    -- куда отвечать чужим (пусто — sni:443)
+     private_key TEXT NOT NULL,
+     public_key TEXT NOT NULL,
+     short_id TEXT NOT NULL,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     state TEXT NOT NULL DEFAULT 'new',  -- new | installing | ready | error
+     error TEXT,
+     version TEXT,
+     up INTEGER NOT NULL DEFAULT 0,
+     down INTEGER NOT NULL DEFAULT 0,
+     health TEXT,                        -- последняя сводка: нагрузка, память, аптайм
+     seen INTEGER,                       -- последний удачный опрос
+     created INTEGER NOT NULL
+   );
+   ALTER TABLE vpn_devices ADD COLUMN nodes TEXT;`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

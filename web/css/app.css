@@ -1472,3 +1472,10 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
   .vpn-hide-m { display: none; }
   .vpn-state { flex-wrap: wrap; }
 }
+.vpn-nodes { margin-bottom: 16px; }
+.vpn-node .li-main b { display: flex; align-items: center; gap: 8px; }
+.vpn-err { color: #fca5a5 !important; white-space: normal !important; }
+.vpn-nodes-hint { margin: 10px 4px 0; }
+.vpn-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.vpn-node-checks { display: grid; gap: 8px; margin: 10px 0 0 26px; }
+.vpn-lname { margin: 10px 0 -4px; }

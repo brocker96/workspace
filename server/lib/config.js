@@ -60,5 +60,7 @@ export const config = {
   // только для тестов: пустить через VPN к этим портам 127.0.0.1 (по умолчанию Xray закрывает адреса самого сервера)
   xrayAllowLocal: get('WS_XRAY_ALLOW_LOCAL', ''),
   vpnTickMs: +get('WS_VPN_TICK_MS', 60000),
+  // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
+  vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });

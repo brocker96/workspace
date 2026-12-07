@@ -11,6 +11,7 @@ import { db, getSetting, setSetting, logEvent } from './db.js';
 import { config } from './config.js';
 import { fail } from './http.js';
 import { portFree, reservePorts } from './servers.js';
+import * as N from './vpn-nodes.js';
 
 const DIR = path.join(config.dataDir, 'xray');
 const CONF = path.join(DIR, 'config.json');
@@ -59,12 +60,15 @@ export function publicIp() {
  *  Через оранжевое облако Cloudflare VPN не пройдёт: прокси пускает только HTTP(S) на свои порты */
 export const hostFor = (s, reqHost) => s.host || (config.cloudflare && publicIp()) || config.domain || String(reqHost || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
 
-/* ---------- конфиг Xray ---------- */
-const activeDevices = () => db.prepare(`SELECT d.* FROM vpn_devices d JOIN users u ON u.id = d.user_id
-  WHERE d.disabled = 0 AND u.disabled = 0 ORDER BY d.id`).all().filter(usable);
-const usable = (d) => !d.disabled && (!d.expires || d.expires > Date.now()) && (!d.limit_bytes || d.up + d.down < d.limit_bytes);
-const client = (d) => ({ id: d.uuid, email: email(d.id), flow: 'xtls-rprx-vision', level: 0 });
-function inbound(s, clients) {
+/* ---------- конфиг Xray (общий для этого сервера и узлов; nodeId 0 — этот сервер) ---------- */
+/** где устройству можно подключаться: NULL — везде, иначе список узлов (0 — этот сервер) */
+export const nodesOf = (d) => { try { const v = JSON.parse(d.nodes); return Array.isArray(v) ? v.map(Number) : null; } catch { return null; } };
+export const allowedOn = (d, nodeId) => { const l = nodesOf(d); return !l || l.includes(nodeId); };
+export const activeDevices = (nodeId = 0) => db.prepare(`SELECT d.* FROM vpn_devices d JOIN users u ON u.id = d.user_id
+  WHERE d.disabled = 0 AND u.disabled = 0 ORDER BY d.id`).all().filter((d) => usable(d) && allowedOn(d, nodeId));
+export const usable = (d) => !d.disabled && (!d.expires || d.expires > Date.now()) && (!d.limit_bytes || d.up + d.down < d.limit_bytes);
+export const client = (d) => ({ id: d.uuid, email: email(d.id), flow: 'xtls-rprx-vision', level: 0 });
+export function inbound(s, clients) {
   return {
     tag: 'vless', listen: '0.0.0.0', port: s.port, protocol: 'vless',
     settings: { clients, decryption: 'none' },
@@ -72,9 +76,9 @@ function inbound(s, clients) {
     sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true },
   };
 }
-function buildConfig(s) {
-  const inbounds = [{ tag: 'api', listen: '127.0.0.1', port: config.xrayApiPort, protocol: 'dokodemo-door', settings: { address: '127.0.0.1' } }];
-  if (s.enabled) inbounds.push(inbound(s, activeDevices().map(client)));
+export function buildConfig(s, nodeId = 0, apiPort = config.xrayApiPort) {
+  const inbounds = [{ tag: 'api', listen: '127.0.0.1', port: apiPort, protocol: 'dokodemo-door', settings: { address: '127.0.0.1' } }];
+  if (s.enabled) inbounds.push(inbound(s, activeDevices(nodeId).map(client)));
   const direct = { tag: 'direct', protocol: 'freedom' };
   if (config.xrayAllowLocal) direct.settings = { finalRules: [{ action: 'allow', network: 'tcp', ip: ['127.0.0.1'], port: config.xrayAllowLocal }] };
   return {
@@ -148,22 +152,24 @@ const hot = (fn) => serial(async () => {
   if (!s.enabled) return;
   try { await fn(s); } catch (e) { note('API: ' + (e.stderr || e.message).trim()); await restartXray(); }
 });
-const hotAdd = (d) => hot(async (s) => {
-  if (!usable(d)) return;
+const mainAdd = (d) => hot(async (s) => {
+  if (!usable(d) || !allowedOn(d, 0)) return;
   const f = path.join(DIR, 'add-' + d.id + '.json');
   fs.writeFileSync(f, JSON.stringify({ inbounds: [inbound(s, [client(d)])] }));
   try { await api('adu', f); } finally { fs.unlinkSync(f); }
 });
-const hotRemove = (id) => hot(async () => { await api('rmu', '-tag=vless', email(id)).catch((e) => { if (!/not found|не найден/i.test(e.stderr)) throw e; }); });
-
-/* ---------- статистика: Xray считает трафик по каждому ключу, раз в минуту забираем и обнуляем.
-   «В сети» — был трафик за последние минуты ---------- */
-async function tick() {
-  if (!installed() || !settings().enabled) return;
-  let j;
-  try { j = JSON.parse((await api('statsquery', '-pattern', 'user>>>', '-reset')) || '{}'); } catch { return; }
+const mainRemove = (id) => hot(async () => { await api('rmu', '-tag=vless', email(id)).catch((e) => { if (!/not found|не найден/i.test(e.stderr)) throw e; }); });
+/** ключ устройства — на этот сервер и на все узлы, где ему можно */
+const hotAdd = async (d) => { await mainAdd(d); await N.hotAdd(d); };
+const hotRemove = async (id) => { await mainRemove(id); await N.hotRemove(id); };
+export const addStats = (add) => {
+  const upd = db.prepare('UPDATE vpn_devices SET up = up + ?, down = down + ?, seen = ? WHERE id = ?');
+  for (const [id, a] of add) upd.run(a.up, a.down, Date.now(), id);
+};
+/** разбор statsquery: Map(id устройства → {up, down}) */
+export function parseStats(j) {
   const add = new Map();
-  for (const st of j.stat || []) {
+  for (const st of (j && j.stat) || []) {
     const m = /^user>>>d(\d+)>>>traffic>>>(uplink|downlink)$/.exec(st.name || '');
     const v = Number(st.value) || 0;
     if (!m || !v) continue;
@@ -171,8 +177,16 @@ async function tick() {
     a[m[2] === 'uplink' ? 'up' : 'down'] += v;
     add.set(+m[1], a);
   }
-  const upd = db.prepare('UPDATE vpn_devices SET up = up + ?, down = down + ?, seen = ? WHERE id = ?');
-  for (const [id, a] of add) upd.run(a.up, a.down, Date.now(), id);
+  return add;
+}
+
+/* ---------- статистика: Xray считает трафик по каждому ключу, раз в минуту забираем и обнуляем.
+   «В сети» — был трафик за последние минуты ---------- */
+async function tick() {
+  if (!installed() || !settings().enabled) return;
+  let j;
+  try { j = JSON.parse((await api('statsquery', '-pattern', 'user>>>', '-reset')) || '{}'); } catch { return; }
+  addStats(parseStats(j));
 }
 
 /* ---------- устройства ---------- */
@@ -181,7 +195,7 @@ export function view(d) {
   return {
     id: d.id, name: d.name, platform: d.platform, disabled: !!d.disabled, created: d.created,
     up: d.up, down: d.down, seen: d.seen, fetched: d.fetched, online: !!d.seen && d.seen > Date.now() - Math.max(2.5 * config.vpnTickMs, 3 * 60e3), userId: d.user_id,
-    limit: d.limit_bytes || 0, expires: d.expires || null,
+    limit: d.limit_bytes || 0, expires: d.expires || null, nodes: nodesOf(d),
   };
 }
 export const devices = () => db.prepare('SELECT * FROM vpn_devices ORDER BY id').all();
@@ -203,6 +217,17 @@ export async function updateDevice(id, b, meta = {}) {
     db.prepare('UPDATE vpn_devices SET disabled = ? WHERE id = ?').run(b.disabled ? 1 : 0, d.id);
     if (b.disabled) await hotRemove(d.id); else await hotAdd(row(d.id));
     logEvent(b.disabled ? 'vpn-device-off' : 'vpn-device-on', { ...meta, detail: d.name });
+  }
+  if (b.nodes !== undefined) {
+    let list = null;
+    if (Array.isArray(b.nodes)) {
+      const known = new Set([0, ...N.all().map((n) => n.id)]);
+      list = [...new Set(b.nodes.map(Number))].filter((x) => known.has(x));
+    }
+    db.prepare('UPDATE vpn_devices SET nodes = ? WHERE id = ?').run(list ? JSON.stringify(list) : null, d.id);
+    // убрать отовсюду и добавить туда, где теперь можно
+    await hotRemove(d.id);
+    if (!row(d.id).disabled) await hotAdd(row(d.id));
   }
   return row(d.id);
 }
@@ -228,20 +253,35 @@ export const isUsable = (d) => usable(d) && !(db.prepare('SELECT disabled FROM u
 /* ---------- ссылки и конфиги для клиентов ---------- */
 export const label = (d) => 'Workspace · ' + d.name;
 const hostInUrl = (h) => (h.includes(':') ? '[' + h + ']' : h);
-export function vlessLink(d, host) {
+/** куда устройство может подключаться: этот сервер и готовые узлы (в порядке списка) */
+export function sources(d, reqHost) {
   const s = settings();
-  const q = new URLSearchParams({ encryption: 'none', flow: 'xtls-rprx-vision', security: 'reality', sni: s.sni, fp: 'chrome', pbk: s.publicKey, sid: s.shortId, type: 'tcp' });
-  return 'vless://' + d.uuid + '@' + hostInUrl(host) + ':' + s.port + '?' + q + '#' + encodeURIComponent(label(d));
+  const out = [];
+  if (s.enabled && allowedOn(d, 0)) out.push({ id: 0, name: s.name || 'Основной', host: hostFor(s, reqHost), port: s.port, sni: s.sni, publicKey: s.publicKey, shortId: s.shortId });
+  for (const n of N.all()) if (n.enabled && n.state === 'ready' && allowedOn(d, n.id)) out.push({ id: n.id, name: n.name, host: n.host, port: n.port, sni: n.sni, publicKey: n.public_key, shortId: n.short_id });
+  return out;
 }
-/** готовый конфиг Xray для клиента (Linux: xray run -c …): SOCKS 10808 и HTTP 10809 на 127.0.0.1 */
-export function clientConfig(d, host, { socks = 10808, http = 10809 } = {}) {
-  const s = settings();
+export function vlessLink(d, src, remark) {
+  const q = new URLSearchParams({ encryption: 'none', flow: 'xtls-rprx-vision', security: 'reality', sni: src.sni, fp: 'chrome', pbk: src.publicKey, sid: src.shortId, type: 'tcp' });
+  return 'vless://' + d.uuid + '@' + hostInUrl(src.host) + ':' + src.port + '?' + q + '#' + encodeURIComponent(remark);
+}
+/** ссылки устройства: одна — с названием устройства, несколько — с названиями серверов (их видно в списке клиента) */
+export function links(d, reqHost) {
+  const list = sources(d, reqHost);
+  const many = N.all().length > 0;
+  return list.map((src) => ({ id: src.id, name: src.name, link: vlessLink(d, src, many ? src.name : label(d)) }));
+}
+/** готовый конфиг Xray для клиента (Linux: xray run -c …): SOCKS 10808 и HTTP 10809 на 127.0.0.1; node — какой сервер */
+export function clientConfig(d, reqHost, { socks = 10808, http = 10809, node = null } = {}) {
+  const list = sources(d, reqHost);
+  const src = list.find((x) => node == null || x.id === +node);
+  if (!src) return null;
   return {
     log: { loglevel: 'warning' },
     inbounds: [{ tag: 'socks', listen: '127.0.0.1', port: socks, protocol: 'socks', settings: { udp: true } }, { tag: 'http', listen: '127.0.0.1', port: http, protocol: 'http' }],
     outbounds: [{ tag: 'proxy', protocol: 'vless',
-      settings: { vnext: [{ address: host, port: s.port, users: [{ id: d.uuid, encryption: 'none', flow: 'xtls-rprx-vision' }] }] },
-      streamSettings: { network: 'tcp', security: 'reality', realitySettings: { serverName: s.sni, fingerprint: 'chrome', publicKey: s.publicKey, shortId: s.shortId } } }],
+      settings: { vnext: [{ address: src.host, port: src.port, users: [{ id: d.uuid, encryption: 'none', flow: 'xtls-rprx-vision' }] }] },
+      streamSettings: { network: 'tcp', security: 'reality', realitySettings: { serverName: src.sni, fingerprint: 'chrome', publicKey: src.publicKey, shortId: src.shortId } } }],
   };
 }
 
@@ -252,7 +292,7 @@ export async function overview(reqHost) {
   return {
     installed: inst, version: await xrayVersion(), mode: config.xrayMode, running: inst ? await alive() : false,
     enabled: !!s.enabled, port: s.port, sni: s.sni, target: s.target, host: s.host, hostAuto: hostFor({ ...s, host: '' }, reqHost),
-    publicKey: s.publicKey, restarts, cloudflare: config.cloudflare, cfNoIp: config.cloudflare && !s.host && !publicIp(), devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
+    publicKey: s.publicKey, name: s.name || 'Основной', restarts, nodes: N.all().map(N.view), sshKey: N.sshPublicKey(), cloudflare: config.cloudflare, cfNoIp: config.cloudflare && !s.host && !publicIp(), devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
   };
 }
 export async function update(b, meta = {}) {
@@ -266,6 +306,7 @@ export async function update(b, meta = {}) {
   if (b.target !== undefined) { const v = String(b.target || '').trim(); if (v && !/^[\w.-]+:\d{1,5}$|^\[[0-9a-f:]+\]:\d{1,5}$/i.test(v)) fail(400, 'Цель — хост:порт'); s.target = v; }
   if (b.host !== undefined) { const v = String(b.host || '').trim().toLowerCase(); if (v && !validHost(v)) fail(400, 'Адрес — домен или IP этого сервера'); s.host = v; }
   if (b.enabled !== undefined) s.enabled = !!b.enabled;
+  if (b.name !== undefined) s.name = String(b.name || '').trim().slice(0, 40);
   setSetting('vpn', s);
   logEvent('vpn-settings', { ...meta, detail: JSON.stringify({ enabled: s.enabled, port: s.port, sni: s.sni }) });
   await sync();
@@ -276,5 +317,6 @@ export function startVpn() {
   settings();
   if (config.xrayMode === 'child') process.on('exit', () => { childWant = false; if (child) child.kill('SIGTERM'); });
   sync().catch((e) => console.error('VPN:', e.message));
-  setInterval(() => { tick().catch(() => {}); }, config.vpnTickMs).unref();
+  setInterval(() => { tick().catch(() => {}); N.tick().catch(() => {}); }, config.vpnTickMs).unref();
+  N.startNodes();
 }
