@@ -144,7 +144,7 @@ function uniqueTitle(t, except = 0) {
 }
 /** транзакция; вложенный вызов (импорт → create) просто выполняется внутри внешней */
 let depth = 0;
-function tx(fn) {
+export function tx(fn) {
   if (depth) return fn();
   depth++; db.exec('BEGIN');
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } finally { depth--; }

@@ -280,6 +280,57 @@ const MIGRATIONS = [
    );
    CREATE INDEX tasks_status ON tasks(status, due);
    CREATE INDEX tasks_remind ON tasks(remind) WHERE remind IS NOT NULL;`,
+  // 13 — учёба: тесты и колоды (формат Quizer), карточки с интервальным повторением (SM-2) — из колод, из заметок
+  // (строки «лицо :: оборот») и из ошибок в тестах; src — откуда карточка: i<id> или n<id>
+  `CREATE TABLE learn_items (
+     id INTEGER PRIMARY KEY,
+     kind TEXT NOT NULL,                  -- test | cards
+     title TEXT NOT NULL,
+     subject TEXT NOT NULL DEFAULT 'Разное',
+     description TEXT NOT NULL DEFAULT '',
+     lang TEXT NOT NULL DEFAULT '',
+     reverse INTEGER NOT NULL DEFAULT 0,
+     time_limit INTEGER,
+     data TEXT NOT NULL DEFAULT '{}',     -- у теста — {questions}
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL
+   );
+   CREATE TABLE learn_cards (
+     id INTEGER PRIMARY KEY,
+     src TEXT NOT NULL,
+     kind TEXT NOT NULL,                  -- deck | note | mistake
+     item_id INTEGER REFERENCES learn_items(id) ON DELETE CASCADE,
+     note_id INTEGER REFERENCES notes(id) ON DELETE CASCADE,
+     key TEXT NOT NULL,
+     front TEXT NOT NULL,
+     back TEXT NOT NULL,
+     example TEXT NOT NULL DEFAULT '',
+     hint TEXT NOT NULL DEFAULT '',
+     sort INTEGER NOT NULL DEFAULT 0,
+     state TEXT,                          -- SM-2: {i, e, r, l, f, t}
+     due INTEGER,
+     created INTEGER NOT NULL,
+     UNIQUE (src, key)
+   );
+   CREATE INDEX learn_cards_due ON learn_cards(due);
+   CREATE TABLE learn_attempts (
+     id INTEGER PRIMARY KEY,
+     item_id INTEGER NOT NULL REFERENCES learn_items(id) ON DELETE CASCADE,
+     mode TEXT NOT NULL,                  -- practice | exam | mistakes
+     score REAL NOT NULL,
+     total INTEGER NOT NULL,
+     correct INTEGER NOT NULL,
+     answers TEXT NOT NULL,
+     xp INTEGER NOT NULL DEFAULT 0,
+     seconds INTEGER NOT NULL DEFAULT 0,
+     finished INTEGER NOT NULL
+   );
+   CREATE INDEX learn_attempts_item ON learn_attempts(item_id, finished);
+   CREATE TABLE learn_days (
+     day TEXT PRIMARY KEY,
+     reviews INTEGER NOT NULL DEFAULT 0,
+     xp INTEGER NOT NULL DEFAULT 0
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

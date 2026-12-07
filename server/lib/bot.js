@@ -7,6 +7,7 @@ import * as sys from './system.js';
 import * as V from './vpn.js';
 import * as N from './notes.js';
 import * as T from './todo.js';
+import * as L from './learn.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,7 +16,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -144,6 +145,7 @@ const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.i
 
 const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n' +
   'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n' +
+  'Карточки — /cards: покажу вопрос, ответ — по кнопке, оценишь — придёт следующая.\n' +
   'Задача — через /task: <code>/task Позвонить маме завтра в 18:00 !1 #дом</code> — в срок напомню.\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
 
@@ -169,10 +171,24 @@ async function command(chat, cmd, args = '') {
       return send(chat, '✅ Задача: <b>' + esc(t.title) + '</b>' + (when ? '\n📅 ' + esc(when) + (t.at && t.notify ? ' — напомню' : '') : '') + (t.repeat ? ' 🔁' : ''),
         { silent: true, buttons: [[{ text: '✅ Готово', data: 'td:' + t.id }, { text: '🗑 Удалить', data: 'tx:' + t.id }]] });
     }
+    case 'cards': case 'learn': return sendCard(chat);
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
   }
 }
+
+/* ---------- учёба: карточки в Telegram ---------- */
+const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+async function sendCard(chat) {
+  const q = L.queue({ limit: 1 }), c = q.cards[0];
+  if (!c) {
+    const g = L.game();
+    return send(chat, '🎉 <b>На сегодня всё!</b>' + (q.stats.tomorrow ? '\nЗавтра ждут ' + q.stats.tomorrow + ' карт.' : '') + (g.streak ? '\n🔥 Серия: ' + g.streak + ' дн.' : '') + '\n\nНовые карточки — в Workspace → Учёба или строками «вопрос :: ответ» в заметках.');
+  }
+  return send(chat, cardFront(c, q.stats.today), { silent: true, buttons: [[{ text: '👀 Показать ответ', data: 'lv:' + c.id }]] });
+}
+const cardFront = (c, left) => '🃏 <b>' + esc(cut(c.front, 1500)) + '</b>' + (c.hint ? '\n💡 <i>' + esc(cut(c.hint, 300)) + '</i>' : '') + '\n\n<i>' + esc(cut(c.title, 80)) + (c.status === 'new' ? ' · новая' : '') + (left ? ' · осталось ' + left : '') + '</i>';
+const cardBack = (c) => '🃏 <b>' + esc(cut(c.front, 1200)) + '</b>\n— — —\n' + esc(cut(c.back, 2000)) + (c.example ? '\n\n<i>' + esc(cut(c.example, 400)) + '</i>' : '');
 
 /* ---------- обработка ---------- */
 async function handle(u) {
@@ -211,6 +227,21 @@ async function callback(q, chat, data) {
     await editKeyboard(q, []);
     await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '📅 Дописал в заметку дня (' + day.title + ')' }).catch(() => {});
     return '📅 В заметке дня';
+  }
+  // карточки: показать ответ, оценить
+  if ((m = /^lv:(\d+)$/.exec(data))) {
+    const c = L.queue({ limit: 500 }).cards.find((x) => x.id === +m[1]);
+    if (!c) { await editKeyboard(q, []); return 'Эту карточку уже повторил'; }
+    const names = ['Снова', 'Трудно', 'Хорошо', 'Легко'];
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: cardBack(c), parse_mode: 'HTML',
+      reply_markup: keyboard([[1, 2].map((g) => ({ text: names[g - 1] + ' · ' + c.preview[g], data: 'lg:' + c.id + ':' + g })), [3, 4].map((g) => ({ text: names[g - 1] + ' · ' + c.preview[g], data: 'lg:' + c.id + ':' + g }))]) }).catch(() => {});
+    return '';
+  }
+  if ((m = /^lg:(\d+):([1-4])$/.exec(data))) {
+    let r; try { r = L.review(+m[1], +m[2]); } catch (e) { await editKeyboard(q, []); return e.message; }
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: (+m[2] === 1 ? '🔁 ' : '✅ ') + esc(cut(r.front, 300)) + ' → ' + r.next, parse_mode: 'HTML' }).catch(() => {});
+    await sendCard(chat);
+    return '';
   }
   // задачи: готово, отложить, удалить
   if ((m = /^td:(\d+)$/.exec(data))) {

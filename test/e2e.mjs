@@ -73,9 +73,9 @@ await shot(page, '5-telegram');
 await page.goto(URL + '/#/settings/sessions');
 await page.getByText('это устройство').waitFor();
 await page.goto(URL + '/#/m/learn');
-await page.getByText('Дорожная карта').waitFor();
+await page.locator('.ln-hero').waitFor();
 await shot(page, '6-module');
-ok(true, 'страница модуля «Учёба» (ещё в пути)');
+ok(true, 'модуль «Учёба» открылся');
 
 // мониторинг
 await page.goto(URL + '/#/m/monitor');
@@ -561,7 +561,7 @@ await pp.locator('.sheet a.tile', { hasText: 'Настройки' }).click();
 await pp.getByText('Двухфакторная защита').waitFor();
 await shot(pp, '10-phone-settings');
 await pp.goto(URL + '/#/m/learn');
-await pp.getByText('Дорожная карта').waitFor();
+await pp.locator('.ln-hero').waitFor();
 await shot(pp, '11-phone-module');
 await pp.goto(URL + '/#/m/monitor');
 await pp.locator('.chart svg').first().waitFor();
