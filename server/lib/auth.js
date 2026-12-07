@@ -97,8 +97,9 @@ export function createSession(userId, ip, ua) {
 }
 export function sessionFromToken(token) {
   if (!token || token.length > 100) return null;
-  const s = db.prepare('SELECT s.*, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?').get(sha(token));
+  const s = db.prepare('SELECT s.*, u.username, u.role, u.disabled FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?').get(sha(token));
   if (!s) return null;
+  if (s.disabled) { db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id); return null; }
   const now = Date.now();
   if (s.expires < now || s.seen < now - config.sessionIdleDays * DAY) { db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id); return null; }
   if (now - s.seen > 60e3) db.prepare('UPDATE sessions SET seen = ? WHERE id = ?').run(now, s.id);
@@ -140,7 +141,7 @@ export const dropTicket = (id) => tickets.delete(id);
 setInterval(() => { const now = Date.now(); for (const [k, t] of tickets) if (t.until < now) tickets.delete(k); }, 60e3).unref();
 
 /* ---------- первый запуск: токен установки ---------- */
-export const hasOwner = () => !!db.prepare('SELECT 1 FROM users LIMIT 1').get();
+export const hasOwner = () => !!db.prepare("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1").get();
 const tokenFile = path.join(config.dataDir, 'setup-token');
 export function setupToken() {
   if (hasOwner()) { try { fs.unlinkSync(tokenFile); } catch { /* нет файла */ } return null; }

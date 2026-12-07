@@ -1414,3 +1414,16 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
 .srv-db .card { min-width: 0; }
 .srv-db .card-head { min-width: 0; }
 .srv-ver { min-width: 0; max-width: 50%; }
+
+/* Гости */
+.g-access { display: grid; gap: 8px; }
+.g-srv { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(3, 6, 16, .35); display: grid; gap: 8px; }
+.g-srv.on { border-color: rgba(96, 165, 250, .45); background: rgba(59, 130, 246, .08); }
+.g-srv-name { gap: 10px; }
+.g-srv-name .faint { font-size: 12px; margin-left: auto; }
+.g-perms { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-left: 28px; }
+.g-h { margin: 16px 0 8px; font-size: 13px; color: var(--muted, #94a3b8); font-weight: 600; }
+.g-link { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px; background: rgba(3, 6, 16, .45); border: 1px solid var(--line); margin: 6px 0 10px; }
+.g-link code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
+.g-li .li-main > span { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .g-link { flex-direction: column; align-items: stretch; } .g-perms { padding-left: 0; } }

@@ -13,6 +13,8 @@ import { registerServers, serversUpgrade } from './routes/servers.js';
 import { startSupervisor } from './lib/servers.js';
 import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
+import { guard } from './lib/access.js';
+import { registerGuests } from './routes/guests.js';
 
 const r = router();
 registerApi(r);
@@ -22,6 +24,7 @@ registerFiles(r);
 registerTerm(r);
 registerCode(r);
 registerServers(r);
+registerGuests(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -50,6 +53,8 @@ const server = http.createServer(async (req, res) => {
         body: req.method === 'GET' || m.route.opts.raw ? {} : await readJson(req),
       };
       if (!m.route.opts.public && !ctx.user) return json(res, 401, { error: 'Нужно войти', code: 'auth' });
+      // гость: только белый список (свои серверы и их файлы), владелец — всё
+      if (ctx.user && !m.route.opts.public) await guard(ctx, m.route.key);
       const out = await m.route.handler(ctx);
       if (res.headersSent) return;
       return json(res, 200, out == null ? { ok: true } : out, cookies.length ? { 'set-cookie': cookies } : {});

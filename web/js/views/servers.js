@@ -37,6 +37,8 @@
   const kindIcon = (k, big) => h('span.srv-ic' + (big ? '.big' : ''), { style: { '--c': KIND_CLR[k] || '#94a3b8' } }, icon(KIND_IC[k] || 'server'));
   const badge = (s) => { const [t, c] = STATE[s.state] || [s.state, 'off']; return h('span.srv-state.' + c, h('i'), t); };
   const addr = (s) => (s.ports[0] ? host() + ':' + s.ports[0].port : '');
+  /** право на сервере: у владельца access = null — можно всё; гостю — только выданное */
+  const has = (s, p) => !s.access || s.access.includes(p);
 
   /* ============ список ============ */
   W.modViews.servers = function (sub) {
@@ -44,8 +46,9 @@
     const page = h('div.page.srv-page');
     const pills = h('div.pills');
     const grid = h('div.srv-grid');
-    page.append(h('div.hero', h('div', h('h2', 'Серверы'), h('p', 'Minecraft, боты и сайты: консоль, порты, файлы и автозапуск'), pills), h('div.spacer'),
-      h('button.btn.primary', { type: 'button', onclick: () => createSheet() }, icon('plus'), 'Новый сервер')), grid);
+    const guest = W.isGuest();
+    page.append(h('div.hero', h('div', h('h2', 'Серверы'), h('p', guest ? 'Серверы, к которым тебе дали доступ' : 'Minecraft, боты и сайты: консоль, порты, файлы и автозапуск'), pills), h('div.spacer'),
+      guest ? null : h('button.btn.primary', { type: 'button', onclick: () => createSheet() }, icon('plus'), 'Новый сервер')), grid);
     let timer = null, first = true;
     async function load() {
       let r;
@@ -57,7 +60,11 @@
       pills.replaceChildren(
         h('span.pill', h('span.dot' + (run.length ? '' : '.off')), run.length ? h('span', 'Работает ', h('b', run.length), ' из ' + r.servers.length) : 'Ничего не запущено'),
         h('span.pill', icon('memory'), 'Память серверов: ', h('b', fmtMem(used)), ' из ' + fmtMem(r.ram)),
-        fwPill(r.firewall));
+        r.guest ? null : fwPill(r.firewall));
+      if (!r.servers.length && r.guest) {
+        grid.replaceChildren(h('div.empty.srv-empty', h('div.tile-ic', icon('server')), h('h3', 'Пока нет доступа ни к одному серверу'), h('p', 'Попроси владельца выдать права — серверы появятся здесь сами.')));
+        return;
+      }
       if (!r.servers.length) {
         grid.replaceChildren(h('div.empty.srv-empty', h('div.tile-ic', icon('server')), h('h3', 'Пока ни одного сервера'),
           h('p', 'Подними Minecraft на Paper в пару кликов, запусти бота на Python или любой jar — с консолью, портами и автозапуском.'),
@@ -78,7 +85,7 @@
           s.state === 'running' ? h('span.srv-chip', icon('clock'), uptime(s.started)) : null,
           s.autostart ? h('span.srv-chip.dim', { title: 'Запускается вместе с сервером' }, icon('zap'), 'автозапуск') : null),
         s.note ? h('p.srv-note.ellipsis', s.note) : null,
-        h('div.srv-card-act', powerBtn(s, load)));
+        has(s, 'power') ? h('div.srv-card-act', powerBtn(s, load)) : null);
     }
     load();
     timer = setInterval(() => { if (!document.hidden && W.isActivePane(page)) load(); }, 3000);
@@ -183,26 +190,30 @@
     page.append(h('a.srv-back', { href: '#/m/servers' }, icon('left'), 'Все серверы'), head, stats, banner, segBox, body);
     const setTab = (t) => { tab = t; history.replaceState(null, '', '#/m/servers/' + id + (t !== 'console' ? '?tab=' + t : '')); paintSeg(); open(); };
     function tabs() {
-      const out = [['console', 'Консоль', 'terminal'], ...(s.db ? [['db', s.kind === 'redis' ? 'Данные' : 'Базы', 'database']] : []), ['files', 'Файлы', 'folder']];
-      if (s.mc) out.push(['plugins', 'Плагины', 'package']);
-      if (s.kind === 'paper') out.push(['game', 'Игра', 'cube']);
-      out.push(['settings', 'Настройки', 'settings']);
+      const out = [];
+      if (has(s, 'console')) out.push(['console', 'Консоль', 'terminal']);
+      if (s.db && has(s, 'db')) out.push(['db', s.kind === 'redis' ? 'Данные' : 'Базы', 'database']);
+      if (has(s, 'files')) out.push(['files', 'Файлы', 'folder']);
+      if (s.mc && has(s, 'files')) out.push(['plugins', 'Плагины', 'package']);
+      if (s.kind === 'paper' && has(s, 'files')) out.push(['game', 'Игра', 'cube']);
+      if (!s.access) out.push(['settings', 'Настройки', 'settings']);
       return out;
     }
     function paintSeg() { segBox.replaceChildren(h('nav.seg', tabs().map(([t, label, ic]) => h('button' + (t === tab ? '.on' : ''), { type: 'button', onclick: () => setTab(t) }, icon(ic), label)))); }
     function paintHead() {
       const btns = [];
       const run = s.state === 'running' || s.state === 'stopping';
-      if (!run) btns.push(h('button.btn.primary', { type: 'button', disabled: s.state === 'installing', onclick: async () => { await act(s, 'start'); refresh(); } }, icon('play'), 'Запустить'));
+      if (!has(s, 'power')) { /* без права на питание — только смотреть */ }
+      else if (!run) btns.push(h('button.btn.primary', { type: 'button', disabled: s.state === 'installing', onclick: async () => { await act(s, 'start'); refresh(); } }, icon('play'), 'Запустить'));
       else {
         btns.push(h('button.btn', { type: 'button', onclick: async () => { await act(s, 'restart'); refresh(); } }, icon('refresh'), h('span.hide-phone', 'Перезапуск')));
         btns.push(h('button.btn.danger', { type: 'button', disabled: s.state === 'stopping', onclick: async () => { await act(s, 'stop'); refresh(); } }, icon('stop'), 'Стоп'));
       }
       btns.push(h('button.icon-btn', { type: 'button', 'aria-label': 'Ещё', title: 'Ещё', onclick: (e) => W.menu(e.currentTarget, [
-        run ? { icon: 'x', label: 'Убить процесс (без сохранения)', danger: true, onClick: async () => { if (await W.confirm('Убить «' + s.name + '»?', 'Процесс завершится сразу, несохранённые данные пропадут.', 'Убить', true)) { await act(s, 'kill'); refresh(); } } } : null,
+        run && has(s, 'power') ? { icon: 'x', label: 'Убить процесс (без сохранения)', danger: true, onClick: async () => { if (await W.confirm('Убить «' + s.name + '»?', 'Процесс завершится сразу, несохранённые данные пропадут.', 'Убить', true)) { await act(s, 'kill'); refresh(); } } } : null,
         s.ports[0] ? { icon: 'copy', label: 'Скопировать адрес', onClick: () => W.copy(addr(s)) } : null,
-        { icon: 'folder', label: 'Открыть папку в «Файлах»', onClick: () => W.go('#/m/files/browse?path=' + enc(s.dir)) },
-        { icon: 'code', label: 'Открыть как проект в «Коде»', onClick: () => W.go('#/m/code?dir=' + enc(s.dir)) },
+        s.access ? null : { icon: 'folder', label: 'Открыть папку в «Файлах»', onClick: () => W.go('#/m/files/browse?path=' + enc(s.dir)) },
+        s.access ? null : { icon: 'code', label: 'Открыть как проект в «Коде»', onClick: () => W.go('#/m/code?dir=' + enc(s.dir)) },
       ].filter(Boolean)) }, icon('more')));
       head.replaceChildren(kindIcon(s.kind, true), h('div.grow', h('h2.ellipsis', s.name), h('div.srv-sub', badge(s), h('span.faint', s.title + (s.cfg.version ? ' ' + s.cfg.version + (s.cfg.build ? ' #' + s.cfg.build : '') : '')),
         s.ports[0] ? h('button.srv-addr.mono', { type: 'button', title: 'Скопировать адрес', onclick: () => W.copy(addr(s)) }, addr(s), icon('copy')) : null)), h('div.srv-btns', ...btns));
@@ -217,7 +228,8 @@
       const bits = [];
       if (s.installing && !s.installing.error) bits.push(h('div.srv-banner', h('span.spin'), h('div.grow', h('b', s.installing.msg || 'Устанавливаю…'), h('div.srv-prog', h('i', { style: { width: (s.installing.pct || 0) + '%' } })))));
       if (s.installing && s.installing.error) bits.push(h('div.srv-banner.bad', icon('alert'), h('div.grow', h('b', 'Не удалось скачать ядро'), h('span', s.installing.error)), h('button.btn.sm', { type: 'button', onclick: async () => { await api.post('servers/' + s.id + '/install', {}); refresh(); } }, icon('refresh'), 'Ещё раз')));
-      if (s.kind === 'paper' && s.eula === false) bits.push(h('div.srv-banner.warn', icon('info'), h('div.grow', 'Сервер не запустится без согласия с Minecraft EULA'), h('button.btn.sm', { type: 'button', onclick: () => eulaSheet(s, refresh) }, 'Принять')));
+      if (s.access) bits.push(h('div.srv-banner', icon('user'), h('span.grow', 'Гостевой доступ: ' + (s.access.length ? s.access.map((p) => ({ console: 'консоль', power: 'запуск и остановка', files: 'файлы', db: 'базы' }[p])).join(', ') : 'только просмотр'))));
+      if (s.kind === 'paper' && s.eula === false && has(s, 'files')) bits.push(h('div.srv-banner.warn', icon('info'), h('div.grow', 'Сервер не запустится без согласия с Minecraft EULA'), h('button.btn.sm', { type: 'button', onclick: () => eulaSheet(s, refresh) }, 'Принять')));
       if (s.note) bits.push(h('div.srv-banner' + (/упал|по кругу|Не запустился/i.test(s.note) ? '.bad' : ''), icon('info'), h('span.grow', s.note)));
       banner.replaceChildren(...bits);
     }
@@ -233,7 +245,8 @@
       cleanup.forEach((f) => f()); cleanup = []; cons = null;
       body.replaceChildren();
       const ctx = { s: () => s, refresh, body, on: (f) => cleanup.push(f) };
-      if (tab === 'console') cons = consoleTab(ctx);
+      if (tab === 'none') body.append(h('p.muted', 'Тебе доступен только статус этого сервера.'));
+      else if (tab === 'console') cons = consoleTab(ctx);
       else if (tab === 'db') dbTab(ctx);
       else if (tab === 'files') filesTab(ctx, s.dir, q.get('path'));
       else if (tab === 'plugins') pluginsTab(ctx);
@@ -243,7 +256,7 @@
     (async () => {
       await refresh();
       if (!s) return;
-      if (!tabs().some((t) => t[0] === tab)) tab = 'console';
+      if (!tabs().some((t) => t[0] === tab)) tab = (tabs()[0] || ['none'])[0];
       paintSeg(); open();
     })();
     timer = setInterval(() => { if (!document.hidden && W.isActivePane(page)) refresh(); }, 3000);
@@ -415,7 +428,7 @@
     const s = ctx.s();
     const list = h('div.srv-files.glass');
     ctx.body.append(h('div.srv-fhead', h('p.faint', 'Включённые плагины загрузятся при следующем запуске сервера.'), h('div.spacer'),
-      h('button.btn.sm', { type: 'button', onclick: () => fromProject() }, icon('code'), 'Из проекта в «Коде»'),
+      W.isGuest() ? null : h('button.btn.sm', { type: 'button', onclick: () => fromProject() }, icon('code'), 'Из проекта в «Коде»'),
       h('button.btn.sm', { type: 'button', onclick: () => upload() }, icon('upload'), 'Загрузить jar')), list);
     async function load() {
       let r; try { r = await api.get('servers/' + s.id + '/plugins'); } catch (e) { list.replaceChildren(h('p.muted.pad', e.message)); return; }
@@ -561,7 +574,7 @@
       if (!d.live) {
         const run = cur && (cur.state === 'starting' || cur.state === 'running');
         cards.push(h('div.card.glass.srv-db-off', icon('database'), h('div.grow', h('b', run ? 'База запускается…' : 'База остановлена'), h('span.faint', run ? 'Подожди пару секунд' : 'Запусти, чтобы видеть базы, пользователей и делать копии')),
-          run ? h('span.spin') : h('button.btn.primary', { type: 'button', onclick: async () => { await act(cur || s, 'start'); ctx.refresh(); setTimeout(load, 1500); } }, icon('play'), 'Запустить')));
+          run ? h('span.spin') : !has(cur || s, 'power') ? null : h('button.btn.primary', { type: 'button', onclick: async () => { await act(cur || s, 'start'); ctx.refresh(); setTimeout(load, 1500); } }, icon('play'), 'Запустить')));
       } else if (s.kind === 'redis') {
         cards.push(h('div.srv-stats', h('div.srv-stat.glass', h('span.srv-stat-l', icon('hash'), 'Ключей'), h('b', String(d.keys))), h('div.srv-stat.glass', h('span.srv-stat-l', icon('memory'), 'Данные в памяти'), h('b', W.bytes(d.memory))),
           h('div.srv-stat.glass', h('span.srv-stat-l', icon('user'), 'Клиентов'), h('b', String(d.clients))), h('div.srv-stat.glass', h('span.srv-stat-l', icon('clock'), 'Сохранено на диск'), h('b', d.lastSave ? W.ago(d.lastSave) : '—'))),
@@ -695,7 +708,7 @@
 
   // Ctrl+K: новый сервер и переход к каждому (список — из последней загрузки)
   let known = [];
-  W.serversCommands = () => [{ group: 'Серверы', icon: 'plus', label: 'Новый сервер', run: () => { W.go('#/m/servers'); setTimeout(createSheet, 150); } },
+  W.serversCommands = () => [...(W.isGuest() ? [] : [{ group: 'Серверы', icon: 'plus', label: 'Новый сервер', run: () => { W.go('#/m/servers'); setTimeout(createSheet, 150); } }]),
     ...known.map((s) => ({ group: 'Серверы', icon: KIND_IC[s.kind] || 'server', label: 'Сервер: ' + s.name, hint: (STATE[s.state] || [''])[0], run: () => W.go('#/m/servers/' + s.id) }))];
   const remember = (list) => { known = list.map((s) => ({ id: s.id, name: s.name, kind: s.kind, state: s.state })); };
   if (W.user) api.get('servers').then((r) => remember(r.servers), () => {});

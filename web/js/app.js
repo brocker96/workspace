@@ -6,6 +6,7 @@
 
   W.state = {};
   W.user = null;
+  W.isGuest = () => !!(W.user && W.user.role === 'guest');
   const root = document.getElementById('app');
   let current = null;   // { destroy }
   let shell = null;     // { main, title, nav, tabs }
@@ -14,7 +15,14 @@
   function resolve() {
     const raw = location.hash.replace(/^#\/?/, '').split('?')[0];
     const parts = raw.split('/').filter(Boolean);
+    if (parts[0] === 'invite' && (!W.user || W.isGuest())) return ['invite'];
     if (!W.user) return W.state.setup ? ['setup'] : ['login'];
+    // гость: только «Серверы» и свои настройки безопасности
+    if (W.isGuest()) {
+      if (parts[0] === 'settings' && (!parts[1] || ['security', 'sessions'].includes(parts[1]))) return ['settings', parts[1]];
+      if (parts[0] === 'm' && parts[1] === 'servers') return ['module', 'servers', parts[2]];
+      return ['module', 'servers'];
+    }
     if (!parts.length) return ['home'];
     if (parts[0] === 'settings') return ['settings', parts[1]];
     if (parts[0] === 'm' && parts[1]) return ['module', parts[1], parts[2]];
@@ -37,6 +45,7 @@
     const groups = [];
     W.MODULES.forEach((m) => {
       if (!m.group) return;
+      if (W.isGuest() && m.id !== 'servers') return;
       let g = groups.find((x) => x.name === m.group);
       if (!g) groups.push((g = { name: m.group, items: [] }));
       g.items.push(m);
@@ -50,13 +59,13 @@
       { icon: 'logout', label: 'Выйти', danger: true, onClick: logout },
     ]);
     const side = h('aside.side',
-      h('div.side-top', h('a', { href: '#/' }, W.logo(false, 'Workspace'))),
+      h('div.side-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/' }, W.logo(false, 'Workspace'))),
       h('button.side-search', { type: 'button', onclick: () => W.palette() }, icon('search'), 'Поиск и команды', h('kbd', 'Ctrl K')),
       nav,
       h('a.nav-item', { href: '#/settings', dataset: { id: 'settings' } }, icon('settings'), h('span', 'Настройки')),
       h('div.side-foot',
         h('div.avatar', W.user.username.slice(0, 1)),
-        h('div.who', h('b.ellipsis', W.user.username), h('span', h('span.dot'), '2FA · онлайн')),
+        h('div.who', h('b.ellipsis', W.user.username), h('span', h('span.dot'), W.isGuest() ? 'гость · 2FA' : '2FA · онлайн')),
         h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Меню аккаунта', onclick: userMenu }, icon('more'))));
 
     const title = h('h1');
@@ -64,11 +73,15 @@
     const topbar = h('header.topbar', title, h('div.spacer'),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Поиск', onclick: () => W.palette() }, icon('search')),
       h('a.icon-btn', { href: '#/settings', 'aria-label': 'Настройки' }, icon('settings')));
-    const mTop = h('header.m-top', h('a', { href: '#/', 'aria-label': 'Главная' }, W.logo(false, '')), mTitle,
+    const mTop = h('header.m-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/', 'aria-label': 'Главная' }, W.logo(false, '')), mTitle,
       h('button.icon-btn', { type: 'button', 'aria-label': 'Аккаунт', onclick: userMenu }, h('div.avatar', { style: { width: '30px', height: '30px', fontSize: '13px' } }, W.user.username.slice(0, 1))));
 
     const tab = (id, ic, label, href, extra) => h('a.tab' + (extra || ''), { href, dataset: { id } }, extra ? h('span.bubble', icon(ic)) : icon(ic), h('span', label));
-    const tabs = h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
+    const tabs = W.isGuest() ? h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
+      tab('servers', 'server', 'Серверы', '#/m/servers'),
+      h('button.tab.center', { type: 'button', 'aria-label': 'Поиск и команды', onclick: () => W.palette() }, h('span.bubble', icon('command')), h('span', 'Команды')),
+      tab('settings', 'settings', 'Аккаунт', '#/settings/security'))
+      : h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
       tab('home', 'home', 'Главная', '#/'),
       tab('monitor', 'activity', 'Сервер', '#/m/monitor'),
       h('button.tab.center', { type: 'button', 'aria-label': 'Поиск и команды', onclick: () => W.palette() }, h('span.bubble', icon('command')), h('span', 'Команды')),
@@ -92,7 +105,7 @@
   function markActive(id) {
     if (!shell) return;
     shell.side.querySelectorAll('[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id));
-    const tabIds = ['home', 'monitor', 'vault'];
+    const tabIds = W.isGuest() ? ['servers', 'settings'] : ['home', 'monitor', 'vault'];
     shell.tabs.querySelectorAll('.tab[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id || (a.dataset.id === 'more' && id && !tabIds.includes(id))));
   }
 
@@ -159,7 +172,7 @@
     W.closeSheets();
     document.querySelectorAll('.menu, .pal-wrap').forEach((m) => m.remove());
     const route = resolve();
-    if (!W.user || route[0] === 'login' || route[0] === 'setup') {
+    if (!W.user || route[0] === 'login' || route[0] === 'setup' || route[0] === 'invite') {
       destroyAll();
       const view = (W.views[route[0]] || W.views.notFound)(route[1], route[2]);
       shell = null;
@@ -240,6 +253,14 @@
   /* ---------- палитра Ctrl+K ---------- */
   function commands() {
     const list = [];
+    if (W.isGuest()) {
+      list.push({ group: 'Разделы', icon: 'server', label: 'Серверы', run: () => W.go('#/m/servers') });
+      [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor']]
+        .forEach(([t, l, ic]) => list.push({ group: 'Аккаунт', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
+      if (W.serversCommands) list.push(...W.serversCommands());
+      list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
+      return list;
+    }
     W.MODULES.forEach((m) => list.push({ group: 'Разделы', icon: m.icon, label: m.title, hint: m.ready ? '' : 'этап ' + m.stage, run: () => W.go(W.modHash(m)) }));
     [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor'], ['telegram', 'Telegram: chat ID и проверка', 'send'], ['log', 'Журнал безопасности', 'clock'], ['about', 'О системе', 'info']]
       .forEach(([t, l, ic]) => list.push({ group: 'Настройки', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));

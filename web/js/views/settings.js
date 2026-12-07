@@ -7,11 +7,12 @@
   const TABS = [
     ['security', 'Безопасность', 'shieldCheck'],
     ['sessions', 'Сессии', 'monitor'],
+    ['guests', 'Гости', 'user'],
     ['telegram', 'Telegram', 'send'],
     ['log', 'Журнал', 'clock'],
     ['about', 'О системе', 'info'],
   ];
-  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход', 'check-created': 'Добавлена проверка', 'check-deleted': 'Удалена проверка', 'service-restart': 'Перезапуск сервиса', 'monitor-settings': 'Изменены правила мониторинга', 'telegram-stranger': 'Чужой написал боту' };
+  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход', 'check-created': 'Добавлена проверка', 'check-deleted': 'Удалена проверка', 'service-restart': 'Перезапуск сервиса', 'monitor-settings': 'Изменены правила мониторинга', 'telegram-stranger': 'Чужой написал боту', 'guest-create': 'Приглашён гость', 'guest-joined': 'Гость принял приглашение', 'guest-invite': 'Новое приглашение гостю', 'guest-access': 'Изменены права гостя', 'guest-disable': 'Гость отключён', 'guest-enable': 'Гость включён', 'guest-delete': 'Гость удалён', 'server-command': 'Команда в консоли' };
 
   function card(title, ic, text, ...body) {
     return h('div.s-card.glass', h('h3', icon(ic), title), text ? h('p', text) : null, body);
@@ -163,14 +164,102 @@
     ];
   }
 
-  const BUILD = { security, sessions, telegram, log, about };
+  /* ---------- гости ---------- */
+  const PERM_LABEL = { console: ['Консоль', 'вывод и команды'], power: ['Питание', 'запуск, стоп, перезапуск'], files: ['Файлы', 'файлы, плагины, настройки игры'], db: ['Базы', 'базы, пользователи, копии'] };
+  const STATE_LABEL = { active: ['активен', 'ok'], invited: ['ждём принятия', 'warn'], expired: ['приглашение истекло', 'bad'], disabled: ['отключён', 'bad'] };
+  function accessEditor(servers, access) {
+    const cur = {}; for (const [k, v] of Object.entries(access || {})) cur[k] = new Set(v);
+    const box = h('div.g-access');
+    const paint = () => box.replaceChildren(...(servers.length ? servers.map((s) => {
+      const on = !!cur[s.id];
+      const perms = Object.keys(PERM_LABEL).filter((p) => p !== 'db' || s.db);
+      return h('div.g-srv' + (on ? '.on' : ''),
+        h('label.check.g-srv-name', h('input', { type: 'checkbox', checked: on, onchange: (e) => { if (e.target.checked) cur[s.id] = new Set(['console']); else delete cur[s.id]; paint(); } }), h('b', s.name), h('span.faint', s.title)),
+        on ? h('div.g-perms', perms.map((p) => h('label.check', { title: PERM_LABEL[p][1] }, h('input', { type: 'checkbox', checked: cur[s.id].has(p), onchange: (e) => { if (e.target.checked) cur[s.id].add(p); else cur[s.id].delete(p); } }), h('span', PERM_LABEL[p][0])))) : null);
+    }) : [h('p.muted.small', 'Серверов пока нет — создай их в разделе «Серверы».')]));
+    paint();
+    box.value = () => Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, [...v]]));
+    return box;
+  }
+  function linkSheet(r, title) {
+    const exp = new Date(r.expires).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+    W.sheet({ title: title || 'Ссылка-приглашение', body: [
+      h('p', 'Отправь ссылку гостю. По ней он сам задаст пароль и включит 2FA. Ссылка одноразовая и действует до ' + exp + '.'),
+      h('div.g-link', h('code.mono', r.link), h('button.btn.primary', { type: 'button', onclick: () => W.copy(r.link, 'Ссылка скопирована') }, icon('copy'), 'Скопировать')),
+      h('p.muted.small', 'Ссылку видишь только ты и только сейчас — в базе хранится лишь её отпечаток.')],
+    actions: [{ label: 'Готово', kind: 'ghost' }] });
+  }
+  function guests() {
+    const list = h('div.list');
+    let servers = [];
+    const add = h('button.btn.primary', { type: 'button', onclick: () => {
+      const user = h('input.input', { placeholder: 'например, vasya', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', maxlength: 32 });
+      const note = h('input.input', { placeholder: 'кто это — видишь только ты', maxlength: 100 });
+      const acc = accessEditor(servers, {});
+      W.sheet({ title: 'Пригласить гостя', wide: true, body: [h('div.mc-grid', h('label.field', h('span', 'Логин гостя'), user), h('label.field', h('span', 'Заметка'), note)), h('h4.g-h', 'Доступ к серверам'), acc],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать ссылку', kind: 'primary', icon: 'link', onClick: async (close) => {
+          try { const r = await api.post('guests', { username: user.value.trim(), note: note.value, access: acc.value() }); close(); load(); linkSheet(r); }
+          catch (e) { W.toast(e.message, 'bad'); }
+        } }] });
+      setTimeout(() => user.focus(), 50);
+    } }, icon('plus'), 'Пригласить');
+    function edit(g) {
+      const acc = accessEditor(servers, g.access);
+      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы от имени серверов (не от твоего аккаунта и без доступа к остальному Workspace).')],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', icon: 'check', onClick: async (close) => {
+          try { await api.put('guests/' + g.id, { access: acc.value() }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }
+        } }] });
+    }
+    function menu(anchor, g) {
+      W.menu(anchor, [
+        { icon: 'server', label: 'Доступ к серверам', onClick: () => edit(g) },
+        { icon: 'link', label: g.state === 'active' ? 'Сбросить вход (новая ссылка)' : 'Новая ссылка-приглашение', onClick: async () => {
+          if (g.state === 'active' && !(await W.confirm('Сбросить вход для ' + g.username + '?', 'Пароль и 2FA гостя перестанут работать, все его сессии закроются. Он задаст новые по ссылке.', 'Сбросить', true))) return;
+          try { const r = await api.post('guests/' + g.id + '/invite'); load(); linkSheet(r); } catch (e) { W.toast(e.message, 'bad'); }
+        } },
+        g.sessions ? { icon: 'logout', label: 'Закрыть его сессии (' + g.sessions + ')', onClick: async () => { await api.post('guests/' + g.id + '/logout'); W.toast('Сессии закрыты', 'ok'); load(); } } : null,
+        { icon: g.disabled ? 'check' : 'x', label: g.disabled ? 'Включить' : 'Отключить', onClick: async () => { await api.put('guests/' + g.id, { disabled: !g.disabled }); load(); } },
+        '-',
+        { icon: 'trash', label: 'Удалить гостя', danger: true, onClick: async () => { if (await W.confirm('Удалить ' + g.username + '?', 'Аккаунт и все его права пропадут. Серверы не тронутся.', 'Удалить', true)) { await api.del('guests/' + g.id); W.toast('Гость удалён', 'ok'); load(); } } },
+      ].filter(Boolean));
+    }
+    async function load() {
+      try {
+        const [gr, sr] = await Promise.all([api.get('guests'), api.get('servers')]);
+        servers = sr.servers;
+        const names = Object.fromEntries(servers.map((s) => [s.id, s.name]));
+        W.clear(list);
+        if (!gr.guests.length) list.append(h('p.muted.small', 'Гостей нет. Пригласи друга — он увидит только выданные серверы.'));
+        gr.guests.forEach((g) => {
+          const [st, cls] = STATE_LABEL[g.state] || [g.state, ''];
+          const acc = Object.entries(g.access).map(([sid, p]) => (names[sid] || '#' + sid) + (p.length ? ' — ' + p.map((x) => PERM_LABEL[x][0].toLowerCase()).join(', ') : ' — только смотреть'));
+          list.append(h('div.li.g-li',
+            h('div.li-ic' + (cls === 'ok' ? '.ok' : cls === 'bad' ? '.bad' : ''), icon('user')),
+            h('div.li-main', h('b', g.username, g.note ? h('span.faint', ' · ' + g.note) : null, h('span.badge.' + cls, { style: { marginLeft: '8px', display: 'inline-flex' } }, st)),
+              h('span', acc.length ? acc.join(' · ') : 'Нет доступа ни к одному серверу'),
+              h('span.faint', g.seen ? 'был ' + W.ago(g.seen) : g.inviteExp ? 'ссылка до ' + new Date(g.inviteExp).toLocaleDateString('ru-RU') : 'ещё не входил')),
+            h('div.li-side.keep', h('button.btn.sm', { type: 'button', onclick: () => edit(g) }, icon('server'), h('span.hide-phone', 'Доступ')),
+              h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + g.username, onclick: (e) => menu(e.currentTarget, g) }, icon('more')))));
+        });
+      } catch (e) { W.toast(e.message, 'bad'); }
+    }
+    load();
+    return [
+      card('Гости', 'user', 'Отдельные аккаунты для друзей: свой пароль и 2FA, видят только выданные серверы. Терминал, файлы, пароли, мониторинг и настройки им закрыты.', list, h('div.row', { style: { marginTop: '12px' } }, add)),
+      card('Права на сервер', 'shieldCheck', null, h('div.list', Object.entries(PERM_LABEL).map(([k, [t, d]]) => h('div.li', h('div.li-ic', icon({ console: 'terminal', power: 'play', files: 'folder', db: 'database' }[k])), h('div.li-main', h('b', t), h('span', d)))))),
+    ];
+  }
+
+  const BUILD = { security, sessions, guests, telegram, log, about };
 
   W.views.settings = function (tab) {
-    tab = BUILD[tab] ? tab : 'security';
+    const guest = W.isGuest();
+    const tabs = guest ? TABS.filter(([id]) => id === 'security' || id === 'sessions') : TABS;
+    tab = BUILD[tab] && tabs.some(([id]) => id === tab) ? tab : 'security';
     const page = h('div.page');
-    page.appendChild(h('div.hero', h('div', h('h2', 'Настройки'), h('p', 'Безопасность аккаунта, Telegram и сведения о сервере'))));
+    page.appendChild(h('div.hero', h('div', h('h2', guest ? 'Аккаунт' : 'Настройки'), h('p', guest ? 'Пароль, 2FA и сессии твоего гостевого аккаунта' : 'Безопасность аккаунта, гости, Telegram и сведения о сервере'))));
     page.appendChild(h('div.settings',
-      h('nav.s-nav.glass', TABS.map(([id, t, ic]) => h('a' + (id === tab ? '.on' : ''), { href: '#/settings/' + id }, icon(ic), t))),
+      h('nav.s-nav.glass', tabs.map(([id, t, ic]) => h('a' + (id === tab ? '.on' : ''), { href: '#/settings/' + id }, icon(ic), t))),
       h('div.s-body', BUILD[tab]())));
     return { el: page, title: 'Настройки' };
   };

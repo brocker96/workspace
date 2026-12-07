@@ -6,12 +6,27 @@ import { logEvent } from '../lib/db.js';
 import { guardUpgrade } from './term.js';
 import { rejectUpgrade } from '../lib/ws.js';
 import { pipeJob } from './code.js';
+import { isGuest, accessOf, guestConsole } from '../lib/access.js';
 
 const id = (ctx) => +ctx.params.id;
-const act = (fn, kind) => async (ctx) => { const r = await fn(id(ctx)); logEvent('server-' + kind, { ip: ctx.ip, ua: ctx.ua, detail: (V.get(id(ctx)) || {}).name }); return r; };
+const who = (ctx) => (isGuest(ctx.user) ? ' — гость ' + ctx.user.username : '');
+const act = (fn, kind) => async (ctx) => { const r = await fn(id(ctx)); logEvent('server-' + kind, { ip: ctx.ip, ua: ctx.ua, detail: (V.get(id(ctx)) || {}).name + who(ctx) }); return r; };
+/** что видит гость: без переменных окружения и команд; пароль Redis — только с правом db; plus права */
+function forGuest(ctx, s) {
+  if (!isGuest(ctx.user)) return { ...s, access: null };
+  const perms = [...(accessOf(ctx.user.user_id).get(s.id) || [])];
+  const cfg = { ...s.cfg };
+  for (const k of ['env', 'cmd', 'args', 'jvm', 'stopCmd']) delete cfg[k];
+  if (!perms.includes('db')) delete cfg.password;
+  return { ...s, cfg, access: perms, javaPath: undefined };
+}
 
 export function registerServers(r) {
-  r.get('/api/servers', async () => ({ servers: await V.list(), firewall: V.firewall(), ram: os.totalmem(), cores: os.cpus().length }));
+  r.get('/api/servers', async (ctx) => {
+    const all = await V.list();
+    const mine = isGuest(ctx.user) ? all.filter((s) => accessOf(ctx.user.user_id).has(s.id)) : all;
+    return { servers: mine.map((s) => forGuest(ctx, s)), firewall: isGuest(ctx.user) ? null : V.firewall(), ram: os.totalmem(), cores: os.cpus().length, guest: isGuest(ctx.user) };
+  });
   r.get('/api/servers/meta', () => ({ kinds: V.KINDS, java: V.javaList(), ram: os.totalmem(), firewall: V.firewall(), dbs: V.dbAvailable() }));
   r.get('/api/servers/versions', async (ctx) => ({ versions: await V.versions(ctx.query.get('kind')) }));
   r.get('/api/servers/port', (ctx) => {
@@ -20,14 +35,14 @@ export function registerServers(r) {
     return V.portFree(q.get('port'), q.get('proto') || 'tcp', q.get('id') || null);
   });
   r.post('/api/servers', async (ctx) => ({ server: await V.create(ctx.body) }));
-  r.get('/api/servers/:id', async (ctx) => ({ server: await V.detail(id(ctx), ctx.query.get('fresh') === '1') }));
+  r.get('/api/servers/:id', async (ctx) => ({ server: forGuest(ctx, await V.detail(id(ctx), ctx.query.get('fresh') === '1')) }));
   r.put('/api/servers/:id', (ctx) => ({ server: V.update(id(ctx), ctx.body) }));
   r.del('/api/servers/:id', (ctx) => V.remove(id(ctx), ctx.query.get('files') === '1'));
   r.post('/api/servers/:id/start', act(V.start, 'start'));
   r.post('/api/servers/:id/stop', act(V.stop, 'stop'));
   r.post('/api/servers/:id/restart', act(V.restart, 'restart'));
   r.post('/api/servers/:id/kill', act(V.kill, 'kill'));
-  r.post('/api/servers/:id/command', (ctx) => V.command(id(ctx), ctx.body.cmd));
+  r.post('/api/servers/:id/command', (ctx) => { if (isGuest(ctx.user)) logEvent('server-command', { ip: ctx.ip, ua: ctx.ua, detail: (V.get(id(ctx)) || {}).name + who(ctx) + ': ' + String(ctx.body.cmd || '').slice(0, 100) }); return V.command(id(ctx), ctx.body.cmd); });
   r.post('/api/servers/:id/install', (ctx) => V.install(id(ctx), ctx.body.version));
   r.post('/api/servers/:id/eula', (ctx) => V.acceptEula(id(ctx)));
   r.post('/api/servers/:id/deps', (ctx) => V.deps(id(ctx)));
@@ -52,7 +67,8 @@ export function registerServers(r) {
 export function serversUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/api/servers/console') return rejectUpgrade(socket, 404, 'Not Found');
-  const ws = guardUpgrade(req, socket, head);
+  const deps = url.searchParams.get('deps') === '1';
+  const ws = guardUpgrade(req, socket, head, (u) => !deps && guestConsole(u, url.searchParams.get('id')));
   if (!ws) return;
   const s = V.get(url.searchParams.get('id'));
   if (!s) { ws.json({ t: 'error', code: 'gone', msg: 'Нет такого сервера' }); ws.close(4004, 'gone'); return; }

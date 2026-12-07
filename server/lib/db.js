@@ -112,6 +112,18 @@ const MIGRATIONS = [
      want INTEGER NOT NULL DEFAULT 0,
      created INTEGER NOT NULL
    );`,
+  // #6 — этап 5.4c: гости. role: owner | guest; invite — sha256 ключа приглашения; access — права гостя на серверы
+  `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'owner';
+   ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT '';
+   ALTER TABLE users ADD COLUMN invite TEXT;
+   ALTER TABLE users ADD COLUMN invite_exp INTEGER;
+   CREATE TABLE server_access (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+     perms TEXT NOT NULL DEFAULT '[]',  -- console | power | files | db
+     PRIMARY KEY (user_id, server_id)
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

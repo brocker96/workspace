@@ -51,7 +51,7 @@ export function router() {
   const add = (method, pattern, handler, opts = {}) => {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-    routes.push({ method, re, keys, handler, opts });
+    routes.push({ method, re, keys, handler, opts, key: method + ' ' + pattern });
   };
   const match = (method, p) => {
     for (const r of routes) {

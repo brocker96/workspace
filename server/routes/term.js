@@ -33,10 +33,12 @@ function sameOrigin(req) {
 }
 
 /** общая проверка WebSocket: своя страница (Origin) и действующая сессия входа; null — уже отклонено */
-export function guardUpgrade(req, socket, head) {
+/** allowGuest(user) — можно ли гостю; без него гостям WebSocket закрыт (терминал, «Код») */
+export function guardUpgrade(req, socket, head, allowGuest) {
   if (!sameOrigin(req)) { rejectUpgrade(socket, 403, 'Forbidden'); return null; }
   const user = sessionFromToken(parseCookies(req)[cookieName()]);
   if (!user) { rejectUpgrade(socket, 401, 'Unauthorized'); return null; }
+  if (user.role === 'guest' && !(allowGuest && allowGuest(user))) { rejectUpgrade(socket, 403, 'Forbidden'); return null; }
   return acceptUpgrade(req, socket, head);
 }
 

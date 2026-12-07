@@ -155,6 +155,62 @@
     stepPassword();
     return { el: root, chrome: false };
   };
+  /* ---------- приглашение гостя: свой пароль → 2FA → коды восстановления ---------- */
+  W.views.invite = function () {
+    const root = h('div');
+    const S = { step: 1, token: W.query().get('token') || '' };
+    const steps = () => h('div.steps', [1, 2, 3].map((i) => h('i' + (i <= S.step ? '.on' : ''))));
+    const render = (...nodes) => W.clear(root).appendChild(shell([steps(), ...nodes]));
+    const dead = (msg) => W.clear(root).appendChild(shell([h('div.auth-head', W.logo(true, ''), h('h1', 'Приглашение не работает'), h('p', msg)),
+      h('a.btn.primary.lg.block', { href: '#/' }, 'Ко входу')]));
+    async function step1() {
+      let info;
+      try { info = await api.get('invite?token=' + encodeURIComponent(S.token)); } catch (e) { return dead(e.message); }
+      S.username = info.username;
+      const err = errBox();
+      const pw = W.passwordInput({ autocomplete: 'new-password', placeholder: 'минимум 12 символов' });
+      const pw2 = W.passwordInput({ autocomplete: 'new-password', placeholder: 'ещё раз' });
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Дальше');
+      const form = h('form.auth-form', { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        if (pw.input.value !== pw2.input.value) { err.textContent = 'Пароли не совпадают'; return; }
+        busy(btn, true);
+        try { const r = await api.post('invite/start', { token: S.token, password: pw.input.value }); S.ticket = r.ticket; S.secret = r.secret; S.uri = r.uri; step2(); }
+        catch (e2) { err.textContent = e2.message; busy(btn, false); }
+      } },
+        h('label.field', h('span', 'Логин'), h('input.input', { value: info.username, readonly: true, autocomplete: 'username' })),
+        h('label.field', h('span', 'Придумай пароль'), pw),
+        h('label.field', h('span', 'Повтори пароль'), pw2),
+        err, btn);
+      render(h('div.auth-head', W.logo(true, ''), h('h1', 'Тебя пригласили'), h('p', (info.owner ? info.owner + ' даёт' : 'Тебе дают') + ' доступ к серверам в Workspace. Задай пароль и включи 2FA — это займёт минуту.')), form);
+      pw.input.focus();
+    }
+    function step2() {
+      S.step = 2;
+      const err = errBox();
+      const code = codeInput();
+      const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Подтвердить');
+      const form = h('form.auth-form', { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = ''; busy(btn, true);
+        try { const r = await api.post('invite/finish', { ticket: S.ticket, code: code.value }); step3(r.recovery); }
+        catch (e2) { err.textContent = e2.message; busy(btn, false); code.select(); }
+      } },
+        qrNode(S.uri),
+        h('div.secret', h('span', S.secret.replace(/(.{4})/g, '$1 ').trim()), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ключ', onclick: () => W.copy(S.secret, 'Ключ скопирован') }, icon('copy'))),
+        W.isPhone() ? h('a.btn.block', { href: S.uri }, icon('phone'), 'Открыть в приложении') : null,
+        h('label.field', h('span', 'Код из приложения'), code),
+        err, btn);
+      render(h('div.auth-head', h('h1', 'Двухфакторная защита'), h('p', 'Отсканируй QR в Google Authenticator, Aegis, 2FAS или Bitwarden и введи 6 цифр.')), form);
+      code.focus();
+    }
+    function step3(codes) {
+      S.step = 3;
+      localStorage.setItem('ws:lastUser', S.username);
+      render(...recoveryView(codes, () => { location.hash = '#/m/servers'; W.boot(); }, 'Я сохранил коды — к серверам'));
+    }
+    if (!S.token) dead('В ссылке нет ключа приглашения.'); else step1();
+    return { el: root, chrome: false };
+  };
   W.recoveryView = recoveryView;
   W.codeInput = codeInput;
 })();
