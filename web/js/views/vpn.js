@@ -59,6 +59,11 @@
     const list = h('div.glass.card.vpn-list');
     let st = null, timer = null, fast = null, range = localStorage.getItem('ws:vpnRange') || '24h', statsAt = 0;
     page.append(h('div.hero', h('div', h('h2', 'VPN'), h('p', guest ? 'VPN от владельца Workspace: свои устройства, у каждого — своя ссылка и QR.' : 'Свой Xray: VLESS + Reality. Отдельный ключ для каждого устройства — отключается одним нажатием.')), h('div.spacer'),
+      guest || !W.ai ? null : W.ai.button({ label: 'ИИ', title: 'VPN', text: '', actions: [
+        { label: 'Не подключается — помоги', icon: 'alert', chat: true, prompt: 'У меня не подключается VPN. Проверь состояние Xray (vpn_overview), статистику, порт и логи службы и подскажи, в чём проблема.' },
+        { label: 'Кто сколько трафика', icon: 'activity', chat: true, prompt: 'Покажи, какие устройства VPN сколько трафика потратили, и есть ли подозрительные.' },
+        { label: 'Добавить устройство', icon: 'plus', chat: true, prompt: 'Добавь в VPN новое устройство с именем: ' },
+      ] }),
       h('button.btn.primary', { type: 'button', onclick: () => addSheet() }, icon('plus'), 'Новое устройство')), top, statsBox, nodesBox, list);
 
     async function load() {

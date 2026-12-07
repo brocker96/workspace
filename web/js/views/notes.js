@@ -31,7 +31,8 @@
     const byTitle = (t) => S.meta && S.meta.titles.find((x) => x.title.toLowerCase() === String(t).trim().toLowerCase());
     const setHash = (id) => {
       const hash = '#/m/notes' + (id ? '/' + id : '');
-      if (location.hash !== hash) history.replaceState(null, '', hash);
+      // адрес меняем, только если эта вкладка сейчас открыта (фоновая догрузка не должна уводить адрес)
+      if (location.hash !== hash && /^#\/m\/notes(\/|\?|$)/.test(location.hash || '')) history.replaceState(null, '', hash);
       const t = W.tabs && W.tabs.list().find((x) => x.key === 'm:notes');
       if (t) t.hash = hash;
     };
@@ -316,7 +317,7 @@
         n.enc ? h('span.badge.nt-encb', icon('lock'), 'зашифрована') : null,
         h('div.spacer'),
         h('span.nt-status.faint', S.err ? 'Ошибка' : S.dirty ? 'Не сохранено' : ''),
-        seg, more);
+        S.locked ? null : aiBtn(), seg, more);
       if (S.locked) {
         ed.replaceChildren(bar, h('div.nt-head', h('h1.nt-title.ro', n.title)), h('div.wm-empty.nt-locked', icon('lock'), h('b', 'Заметка зашифрована'), h('span', 'Откроется мастер-паролем хранилища паролей — расшифровка идёт прямо в браузере.'),
           h('button.btn.primary', { type: 'button', onclick: async () => { if (await unlockNote(false)) renderEditor(); } }, icon('unlock'), 'Открыть')));
@@ -340,6 +341,31 @@
       paintLinks(); paintTags();
       requestAnimationFrame(() => grow(ta));
     }
+    /* ---------- ИИ: ✨ над заметкой и контекст для Ctrl+J ---------- */
+    function aiBtn() {
+      if (!W.ai || !W.ai.button) return null;
+      const ta = () => ed.querySelector('.nt-ta');
+      const title = () => S.title ?? (S.note && S.note.title) ?? '';
+      return W.ai.button({ label: 'ИИ', title: 'Заметка «' + title() + '»', text: () => { if (S.mode === 'view') { S.mode = 'edit'; renderEditor(); } const x = ta(); return x ? W.ai.taText(x) : S.plain || ''; },
+        chat: () => noteCtx(),
+        actions: [
+          ...W.ai.writeActions(ta),
+          { label: 'Карточки для повторения', icon: 'cap', prompt: 'Сделай из текста 6–15 карточек для запоминания. Формат — только строки markdown-списка «- вопрос :: ответ», коротко и по делу. Первой строкой — заголовок «## Карточки».', apply: () => [{ label: 'Добавить в заметку', icon: 'plus', run: (r) => W.ai.put(ta(), r, 'after') }] },
+          { label: 'Придумать название', icon: 'hash', prompt: 'Придумай короткое точное название для этой заметки (2–6 слов). Ответь только названием, без кавычек.', apply: () => [{ label: 'Поставить название', icon: 'check', run: (r) => { const el = ed.querySelector('input.nt-title'); if (el) { el.value = r.trim().replace(/^["«]|["»]$/g, '').slice(0, 200); el.dispatchEvent(new Event('input')); } } }] },
+          { label: 'Задачи из заметки', icon: 'tasks', chat: true, prompt: () => 'Найди в заметке [[' + title() + ']] все дела и поставь их задачами (со сроками, если они есть). Перед созданием проверь, нет ли уже таких задач.' },
+          { label: 'Тест по заметке в «Учёбу»', icon: 'layers', chat: true, prompt: () => 'Сделай по заметке [[' + title() + ']] тест в «Учёбе» (learn_import): 10–15 вопросов разных типов с объяснениями.' },
+          { label: 'Связать с другими заметками', icon: 'link', chat: true, prompt: () => 'Найди заметки, связанные с [[' + title() + ']], и предложи, какие [[ссылки]] добавить. Добавь их в конец заметки разделом «## Связано», если я соглашусь.' },
+        ] });
+    }
+    function noteCtx() {
+      if (!S.note) return { label: 'Заметки', text: 'Открыт список заметок.', chips: [{ label: 'Заметка дня', prompt: 'Что у меня в заметке дня? Если её нет — создай.' }, { label: 'Разобрать «Входящие»', prompt: 'Посмотри заметки во «Входящих» и предложи, по каким папкам их разложить.' }] };
+      const title = S.title ?? S.note.title;
+      return { label: 'Заметка «' + title + '»', text: 'Открыта заметка id=' + S.note.id + ' «' + title + '»' + (S.note.folder ? ' (папка «' + S.note.folder + '»)' : '') + (S.locked ? ' — зашифрована, текст не виден.' : ':\n\n' + (S.plain || '').slice(0, 60000)),
+        chips: S.locked ? [] : [{ label: 'Кратко о заметке', prompt: 'Перескажи эту заметку в 3–5 пунктах.' }, { label: 'Чего не хватает?', prompt: 'Чего не хватает в этой заметке? Предложи, что дописать.' }, { label: 'Задачи из неё', prompt: 'Поставь задачи из этой заметки.' }, { label: 'Карточки', prompt: 'Добавь в конец этой заметки карточки «вопрос :: ответ» для повторения.' }] };
+    }
+    W.aiCtx.notes = noteCtx;
+    const onAi = () => { if (!W.isActivePane(page) && !page.isConnected) return; if (!S.dirty) { loadList(); if (S.note && !S.note.enc) openNote(S.note.id); } };
+    document.addEventListener('ai:changed', onAi);
     const grow = (ta) => { if (!ta.isConnected || S.mode !== 'edit') return; ta.style.height = 'auto'; ta.style.height = Math.max(ta.scrollHeight + 4, 320) + 'px'; };
     function focusBody(end) {
       if (S.mode === 'view') { S.mode = 'edit'; localStorage.setItem(MODE_KEY, 'edit'); renderEditor(); }
@@ -668,7 +694,7 @@
       tabBusy: () => S.dirty,
       onShow: () => { if (!S.dirty) { loadMeta(); loadList(); } },
       canClose: () => { if (S.dirty) save(); return true; },
-      destroy: () => { if (S.dirty) save(); clearInterval(lockWatch); removeEventListener('keydown', onKey); removeEventListener('beforeunload', beforeUnload); hideSuggest(); if (W.notesApi && W.notesApi.open) W.notesApi = null; },
+      destroy: () => { if (S.dirty) save(); document.removeEventListener('ai:changed', onAi); if (W.aiCtx.notes === noteCtx) delete W.aiCtx.notes; clearInterval(lockWatch); removeEventListener('keydown', onKey); removeEventListener('beforeunload', beforeUnload); hideSuggest(); if (W.notesApi && W.notesApi.open) W.notesApi = null; },
     };
   };
 

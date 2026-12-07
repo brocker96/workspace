@@ -14,7 +14,7 @@ const MAX_BODY = 100 << 10, DONE_DAYS = 14;
 const DIGEST = { on: true, at: '08:30' };
 
 /* ---------- даты: всё в поясе из настроек мониторинга ---------- */
-const tz = () => { try { return getMonitorSettings().tz; } catch { return 'UTC'; } };
+export const tz = () => { try { return getMonitorSettings().tz; } catch { return 'UTC'; } };
 function parts(ts = Date.now(), zone = tz()) {
   const o = {};
   new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

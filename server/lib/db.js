@@ -331,6 +331,40 @@ const MIGRATIONS = [
      reviews INTEGER NOT NULL DEFAULT 0,
      xp INTEGER NOT NULL DEFAULT 0
    );`,
+  // 14 — ИИ: чаты (история общая для всех моделей), сообщения в нейтральном виде; pending — действия, ждущие «Разрешить»
+  `CREATE TABLE ai_chats (
+     id INTEGER PRIMARY KEY,
+     title TEXT NOT NULL DEFAULT '',
+     module TEXT NOT NULL DEFAULT '',
+     provider TEXT NOT NULL DEFAULT '',
+     model TEXT NOT NULL DEFAULT '',
+     pinned INTEGER NOT NULL DEFAULT 0,
+     pending TEXT,
+     tokens_in INTEGER NOT NULL DEFAULT 0,
+     tokens_out INTEGER NOT NULL DEFAULT 0,
+     memory TEXT NOT NULL DEFAULT '',     -- сводка ранней части разговора (пишет сам ИИ); сами сообщения не удаляются
+     memory_upto INTEGER NOT NULL DEFAULT 0, -- сообщения с id < этого модели уходят только сводкой
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL
+   );
+   CREATE TABLE ai_memory (               -- долгая память ИИ: факты о владельце и его делах, видны всем моделям и чатам
+     id INTEGER PRIMARY KEY,
+     text TEXT NOT NULL,
+     chat_id INTEGER,
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL
+   );
+   CREATE TABLE ai_messages (
+     id INTEGER PRIMARY KEY,
+     chat_id INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
+     role TEXT NOT NULL,
+     content TEXT NOT NULL,
+     provider TEXT NOT NULL DEFAULT '',
+     model TEXT NOT NULL DEFAULT '',
+     created INTEGER NOT NULL
+   );
+   CREATE INDEX ai_messages_chat ON ai_messages(chat_id, id);
+   CREATE INDEX ai_chats_updated ON ai_chats(updated);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

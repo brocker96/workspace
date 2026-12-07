@@ -39,7 +39,8 @@
     const stopTimer = () => { if (timer) clearInterval(timer); timer = null; };
     const setHash = (v) => {
       const hash = '#/m/learn' + (v ? '/' + v : '');
-      if (location.hash !== hash) history.replaceState(null, '', hash);
+      // адрес меняем, только если эта вкладка сейчас открыта (фоновая догрузка не должна уводить адрес)
+      if (location.hash !== hash && /^#\/m\/learn(\/|\?|$)/.test(location.hash || '')) history.replaceState(null, '', hash);
       const t = W.tabs && W.tabs.list().find((x) => x.key === 'm:learn');
       if (t) t.hash = hash;
       if (W.paintWorkspaceTabs) W.paintWorkspaceTabs();
@@ -82,6 +83,7 @@
       if (!d) { show(h('div.ln-loading.faint', 'Загрузка…')); return; }
       const head = h('div.page-head.ln-head', h('div', h('h1', 'Учёба'), h('p.muted', 'Тесты и карточки с интервальным повторением. Вставь JSON от ИИ — получишь тест, колоду или лекцию.')),
         h('div.ln-head-b',
+          W.ai ? h('button.btn.ai-gen', { type: 'button', onclick: () => genSheet() }, icon('sparkles'), 'Сгенерировать') : null,
           h('button.btn', { type: 'button', onclick: importSheet }, icon('upload'), 'Импорт'),
           h('button.btn', { type: 'button', onclick: newDeck }, icon('plus'), 'Колода'),
           h('button.icon-btn', { type: 'button', 'aria-label': 'Настройки учёбы', title: 'Настройки', onclick: settingsSheet }, icon('settings'))));
@@ -110,7 +112,8 @@
       const prompt = h('details.ln-prompt', h('summary', icon('sparkles'), 'Промпт для ИИ'),
         h('pre', PROMPT), h('button.btn.sm', { type: 'button', onclick: () => { navigator.clipboard.writeText(PROMPT).then(() => W.toast('Промпт скопирован — замени «ТЕМА»', 'ok')); } }, icon('copy'), 'Скопировать'));
       const s = W.sheet({ title: 'Импорт материалов', wide: true,
-        body: h('div.ln-imp', prompt, ta, h('div.ln-imp-row', h('button.btn.ghost.sm', { type: 'button', onclick: () => file.click() }, icon('file'), 'Из файла…'), file,
+        body: h('div.ln-imp', prompt, ta, h('div.ln-imp-row', W.ai ? h('button.ai-btn', { type: 'button', onclick: () => genSheet((t) => { ta.value = t; }) }, icon('sparkles'), h('span', 'Сгенерировать здесь')) : null,
+          h('button.btn.ghost.sm', { type: 'button', onclick: () => file.click() }, icon('file'), 'Из файла…'), file,
           h('span.faint', 'Тест, карточки (Quizer, Anki-подобные списки) или лекция — она станет заметкой в папке «Учёба»')), out),
         actions: [{ label: 'Закрыть', kind: 'ghost' }, { label: 'Импортировать', kind: 'primary', icon: 'upload', onClick: async () => {
           let r;
@@ -127,6 +130,42 @@
         } }] });
       s.el.classList.add('ln-sheet');
     }
+    /* ---------- ИИ: материалы по теме, объяснения, контекст ---------- */
+    const KINDS = [['test', 'Тест'], ['cards', 'Карточки'], ['lecture', 'Лекция'], ['all', 'Всё сразу']];
+    function genSheet(fill) {
+      const topic = h('input.input', { placeholder: 'Тема: «Present Perfect», «Клетка», «SQL JOIN», «Столицы Европы»…', maxlength: 300 });
+      const level = h('input.input.sm', { placeholder: 'Уровень, пожелания (необязательно): «для новичка», «как к экзамену», «с примерами из жизни»', maxlength: 300 });
+      let kind = 'test';
+      const seg = h('div.seg', KINDS.map(([k, l]) => h('button' + (k === kind ? '.on' : ''), { type: 'button', onclick: (e) => { kind = k; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } }, l)));
+      const go = (close) => {
+        const t = topic.value.trim(); if (!t) { topic.focus(); return; }
+        close();
+        const what = { test: 'Сделай только тест (вариант 1).', cards: 'Сделай только колоду карточек (вариант 2), 20–40 карточек.', lecture: 'Сделай только лекцию (вариант 3).', all: 'Сделай массив из трёх объектов: лекция, тест и карточки.' }[kind];
+        W.ai.quick({ title: 'Учёба: ' + t, prompt: PROMPT.replace('ТЕМА', t) + '\n' + what + (level.value.trim() ? '\nПожелания: ' + level.value.trim() : ''),
+          system: 'Ты методист и автор учебных материалов. Отвечай только JSON в указанном формате, без пояснений. Факты — проверенные, объяснения — понятные.',
+          apply: () => [fill ? { label: 'Вставить в импорт', icon: 'down', run: (r) => fill(r) } : { label: 'Импортировать', icon: 'upload', run: async (r) => {
+            const x = await api.post('learn/import', { text: r });
+            if (!x.imported) throw new Error((x.results[0] && x.results[0].errors.join('; ')) || 'Не получилось разобрать ответ');
+            W.toast('Готово: ' + x.results.filter((y) => !y.errors.length).map((y) => y.title).join(', '), 'ok');
+            await loadHome();
+            const first = x.results.find((y) => !y.errors.length);
+            if (first) { if (first.note) W.go('#/m/notes/' + first.note); else openItem(first.id); }
+          } }] });
+      };
+      const sh = W.sheet({ title: 'Сгенерировать материалы', body: h('div.ln-form', topic, seg, level), actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сгенерировать', kind: 'primary', icon: 'sparkles', onClick: (c) => go(c) }] });
+      topic.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(sh.close); } });
+    }
+    const explain = (text) => W.ai && W.ai.quick({ title: 'Объяснение', prompt: 'Объясни просто и понятно, почему правильный ответ именно такой, и как это запомнить. Коротко, с примером.', text });
+    function learnCtx() {
+      const d = S.data;
+      const base = d ? 'Учёба: уровень ' + d.game.level + ', ' + d.game.xp + ' опыта, серия ' + d.game.streak + ' дн., к повторению ' + d.srs.today + '.\nМатериалы:\n' + d.items.slice(0, 100).map((it) => '- id=' + it.id + ' ' + (it.kind === 'test' ? 'тест' : 'колода') + ' «' + it.title + '» (' + it.subject + ')').join('\n') : 'Учёба';
+      const cur = S.screen === 'item' && S.item ? '\nОткрыт ' + (S.item.kind === 'test' ? 'тест' : 'колода') + ' id=' + S.item.id + ' «' + S.item.title + '».' : '';
+      return { label: S.item && S.screen === 'item' ? '«' + S.item.title + '»' : 'Учёба', text: base + cur,
+        chips: [{ label: 'Сделай тест по теме…', prompt: 'Сделай тест в «Учёбе» по теме: ' }, { label: 'Где у меня пробелы?', prompt: 'Посмотри мои ошибки в «Учёбе» и скажи, какие темы подтянуть и как.' }, { label: 'Карточки из ошибок', prompt: 'Сделай колоду карточек по темам, где я чаще всего ошибаюсь.' }] };
+    }
+    W.aiCtx.learn = learnCtx;
+    const onAi = () => { if (S.screen === 'home') loadHome(); };
+    document.addEventListener('ai:changed', onAi);
     function newDeck() {
       const title = h('input.input', { placeholder: 'Например: Английский — глаголы', maxlength: 200 });
       const subject = h('input.input', { placeholder: 'Предмет', maxlength: 80, list: 'ln-subjects' });
@@ -233,8 +272,22 @@
         h('div.ln-deck-bar',
           h('button.btn.primary', { type: 'button', disabled: !st.total, onclick: () => startReview('i' + it.id, it.title) }, icon('layers'), 'Учить'),
           h('button.btn', { type: 'button', onclick: () => cardSheet(it, null) }, icon('plus'), 'Карточка'),
+          W.ai ? W.ai.button({ label: 'Ещё карточки', title: 'Колода «' + it.title + '»', text: () => 'Колода «' + it.title + '» (' + it.subject + '). Уже есть:\n' + it.deck.slice(0, 200).map((c) => '- ' + c.front + ' :: ' + c.back).join('\n'), actions: [
+            { label: 'Добавить 10 новых карточек', icon: 'plus', prompt: 'Придумай 10 новых карточек для этой колоды по той же теме и в том же стиле, не повторяя существующие. Ответь только строками «- лицо :: оборот».', apply: () => [{ label: 'Добавить в колоду', icon: 'plus', run: (r) => addLines(it, r) }] },
+            { label: 'Примеры к карточкам', icon: 'edit', chat: true, prompt: () => 'Добавь примеры использования к карточкам колоды id=' + it.id + ' «' + it.title + '», где их нет (learn_card_update).' },
+            { label: 'Проверить на ошибки', icon: 'check', prompt: 'Проверь карточки на фактические ошибки и опечатки. Перечисли только проблемные с исправлением.' },
+          ] }) : null,
           h('label.ln-rev', h('span', 'Обе стороны'), h('label.switch', rev, h('i'))), q),
         list);
+    }
+    async function addLines(it, text) {
+      let n = 0;
+      for (const l of String(text).split('\n')) {
+        const m = /^\s*(?:[-*•]|\d+[.)])?\s*(.+?)\s+::\s+(.+)$/.exec(l);
+        if (m) { await api.post('learn/items/' + it.id + '/cards', { front: m[1].trim(), back: m[2].trim() }); n++; }
+      }
+      if (!n) throw new Error('В ответе нет строк «лицо :: оборот»');
+      W.toast('Добавлено карточек: ' + n, 'ok'); openItem(it.id);
     }
     function cardSheet(it, c) {
       const f = h('textarea.input', { rows: 2, placeholder: 'Вопрос, слово, термин' }, c ? c.front : '');
@@ -449,13 +502,15 @@
           h('div.ln-rbtns',
             h('button.btn', { type: 'button', onclick: () => { S.screen = 'item'; openItem(R.it.id); } }, icon('left'), 'К тесту'),
             wrong.length ? h('button.btn', { type: 'button', onclick: async () => { const it = await act(() => api.get('learn/items/' + R.it.id)); if (it) { S.item = it; startRun(it, 'mistakes'); } } }, icon('refresh'), 'Работа над ошибками') : null,
+            wrong.length && W.ai ? h('button.btn.ai-gen', { type: 'button', onclick: () => W.ai.drawer({ fresh: true, send: true, prompt: 'Разбери мои ошибки в этом тесте: что я не понял, объясни каждую тему простыми словами и дай совет, как запомнить.', context: { label: 'Тест «' + R.it.title + '»', text: wrong.map((d) => { const q = qmap[d.id]; return '- ' + (q.type === 'fill' ? q.parts.join('___') : q.text) + ' | мой ответ: ' + fmt(q, d.response) + ' | правильно: ' + d.correct; }).join('\n') } }) }, icon('sparkles'), 'Разобрать с ИИ') : null,
             h('button.btn.primary', { type: 'button', onclick: () => startRun(R.it, R.mode === 'mistakes' ? 'practice' : R.mode) }, icon('play'), 'Ещё раз'))),
         h('section.ln-details', h('h3', 'Разбор'), r.details.map((d, i) => {
           const q = qmap[d.id];
           return h('details.ln-det.' + d.status, { open: d.status !== 'correct' && i < 30 },
             h('summary', h('span.ln-det-ic', { correct: '✅', partial: '🟡', wrong: '❌', skipped: '⏭' }[d.status]), h('span', q.type === 'fill' ? q.parts.join('___') : q.text)),
             h('div.ln-det-b', h('div', h('span.faint', 'Твой ответ: '), fmt(q, d.response)), d.status !== 'correct' ? h('div', h('span.faint', 'Правильно: '), d.correct) : null,
-              d.note ? h('div.faint', d.note) : null, d.explanation ? md(d.explanation, '.ln-expl') : null));
+              d.note ? h('div.faint', d.note) : null, d.explanation ? md(d.explanation, '.ln-expl') : null,
+              d.status !== 'correct' && W.ai ? h('button.ai-btn', { type: 'button', onclick: () => explain('Вопрос: ' + (q.type === 'fill' ? q.parts.join('___') : q.text) + '\nМой ответ: ' + fmt(q, d.response) + '\nПравильно: ' + d.correct + (d.explanation ? '\nПояснение из теста: ' + d.explanation : '')) }, icon('sparkles'), h('span', 'Объясни')) : null));
         }))));
     }
 
@@ -497,7 +552,8 @@
         h('div.ln-fmeta', h('span.badge.ln-st.' + c.status, { new: 'новая', learning: 'учу', mature: 'выучена' }[c.status]), h('span.faint', c.title)),
         md(c.front, '.ln-front'),
         c.hint && !V.flipped ? h('div.faint.ln-fhint', '💡 ' + c.hint) : null,
-        V.flipped ? h('div.ln-backw', h('hr'), md(c.back, '.ln-back'), c.example ? md(c.example, '.ln-ex') : null) : h('div.faint.ln-tap', W.isPhone() ? 'Нажми, чтобы увидеть ответ' : 'Пробел — показать ответ'));
+        V.flipped ? h('div.ln-backw', h('hr'), md(c.back, '.ln-back'), c.example ? md(c.example, '.ln-ex') : null,
+          W.ai ? h('button.ai-btn.ln-explain', { type: 'button', onclick: (e) => { e.stopPropagation(); explain('Карточка: ' + c.front + '\nОтвет: ' + c.back + (c.example ? '\nПример: ' + c.example : '')); } }, icon('sparkles'), h('span', 'Объясни подробнее')) : null) : h('div.faint.ln-tap', W.isPhone() ? 'Нажми, чтобы увидеть ответ' : 'Пробел — показать ответ'));
       const bar = V.flipped
         ? h('div.ln-grades', GRADES.map(([g, label, cls]) => h('button.ln-grade.' + cls, { type: 'button', onclick: () => rate(g) }, h('b', label), h('span', c.preview[g]), W.isPhone() ? null : h('kbd', String(g)))))
         : h('div.ln-grades', h('button.btn.primary.ln-show', { type: 'button', onclick: flip }, icon('eye'), 'Показать ответ'));
@@ -533,7 +589,7 @@
       el: page, title: 'Учёба',
       tabTitle: () => (S.screen === 'review' ? 'Повторение' : S.screen === 'run' && S.run ? S.run.it.title : S.screen === 'item' && S.item ? S.item.title : ''),
       onShow: () => { if (S.screen === 'home') loadHome(); },
-      destroy: () => { removeEventListener('keydown', onKey); stopTimer(); W.learnApi = null; },
+      destroy: () => { removeEventListener('keydown', onKey); stopTimer(); W.learnApi = null; document.removeEventListener('ai:changed', onAi); if (W.aiCtx.learn === learnCtx) delete W.aiCtx.learn; },
     };
   };
 

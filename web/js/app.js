@@ -72,10 +72,11 @@
 
     const title = h('h1');
     const mTitle = h('h1');
-    const topbar = h('header.topbar', title, h('div.spacer'),
+    const aiBtn = (cls) => W.isGuest() ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'ИИ', title: 'ИИ — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
+    const topbar = h('header.topbar', title, h('div.spacer'), aiBtn(),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Поиск', onclick: () => W.palette() }, icon('search')),
       h('a.icon-btn', { href: '#/settings', 'aria-label': 'Настройки' }, icon('settings')));
-    const mTop = h('header.m-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/', 'aria-label': 'Главная' }, W.logo(false, '')), mTitle,
+    const mTop = h('header.m-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/', 'aria-label': 'Главная' }, W.logo(false, '')), mTitle, aiBtn('.m'),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Аккаунт', onclick: userMenu }, h('div.avatar', { style: { width: '30px', height: '30px', fontSize: '13px' } }, W.user.username.slice(0, 1))));
 
     const tab = (id, ic, label, href, extra) => h('a.tab' + (extra || ''), { href, dataset: { id } }, extra ? h('span.bubble', icon(ic)) : icon(ic), h('span', label));
@@ -117,7 +118,7 @@
    * Каждый раздел — своя вкладка; переключение не пересоздаёт экран (редактор, терминал, консоль остаются как были).
    * «Лёгкие» экраны (главная, настройки, заглушки) — предпросмотр: следующий переход заменяет их, а не плодит вкладки. */
   const TABS_MAX = 10;
-  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers', 'notes', 'tasks', 'learn']);
+  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers', 'notes', 'tasks', 'learn', 'ai']);
   const T = { list: [], active: null };
   const keyOf = (route) => (route[0] === 'module' ? 'm:' + route[1] : route[0]);
   const heavyKey = (k) => k.startsWith('m:') && HEAVY.has(k.slice(2)) && !!(W.modViews && W.modViews[k.slice(2)]);
@@ -224,6 +225,7 @@
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
+    if (W.ai && W.ai.closeDrawer) W.ai.closeDrawer();
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
     W.user = null; shell = null; destroyAll(); T.loaded = false;
     try { localStorage.removeItem('ws:tabs'); } catch { /* */ }
@@ -283,6 +285,7 @@
     if (W.tasksCommands) list.push(...W.tasksCommands());
     if (W.learnCommands) list.push(...W.learnCommands());
     if (W.serversCommands) list.push(...W.serversCommands());
+    if (W.aiCommands) list.push(...W.aiCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
     list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });

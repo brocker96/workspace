@@ -126,6 +126,7 @@
     const statusEl = h('div.t-status');
     const keys = h('div.t-keys', { 'aria-label': 'Специальные клавиши' });
     const tools = h('div.t-tools',
+      termAi(),
       h('button.icon-btn', { type: 'button', title: 'Сохранённые команды', 'aria-label': 'Сохранённые команды', onclick: (e) => snippetsMenu(e.currentTarget) }, icon('zap')),
       h('button.icon-btn.hide-phone', { type: 'button', title: 'Шрифт меньше', 'aria-label': 'Шрифт меньше', onclick: () => zoom(-1) }, h('b.t-a', 'A−')),
       h('button.icon-btn.hide-phone', { type: 'button', title: 'Шрифт больше', 'aria-label': 'Шрифт больше', onclick: () => zoom(1) }, h('b.t-a', 'A+')),
@@ -155,6 +156,37 @@
     W.hosts.refresh().then(() => { if (!T.tabs.length) paint(); });
     return { el: page, title: 'Терминал', onShow: () => requestAnimationFrame(fitVh), tabTitle: () => (T.tabs.length > 1 ? String(T.tabs.length) : T.active ? T.active.title || T.active.name : ''), destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey); document.body.classList.remove('t-fullscreen', 't-kb'); } };
   };
+
+  /* ---------- ИИ: объяснить вывод, подсказать команду ---------- */
+  function screenText() {
+    const sel = String(getSelection() || '');
+    if (sel.trim()) return sel;
+    if (!T.active) return '';
+    return T.active.emu.text(true).split('\n').slice(-150).join('\n').trim();
+  }
+  const where = () => T.active ? 'Терминал: ' + (T.active.title || T.active.name) : 'Терминал';
+  function askCmd() {
+    const inp = h('input.input', { placeholder: 'Что сделать: «найти файлы больше 1 ГБ», «кто занял порт 25565», «логи nginx за час»…' });
+    const go = (close) => {
+      const v = inp.value.trim(); if (!v) return; close();
+      W.ai.quick({ title: 'Команда', prompt: 'Дай одну команду bash (Ubuntu) для задачи: «' + v + '». Ответь только командой в одну строку, без пояснений и без ```.', system: 'Ты опытный администратор Linux. Отвечай только командой.',
+        text: screenText().slice(-3000), apply: () => [{ label: 'Вставить в терминал', icon: 'terminal', run: (r) => { const cmd = r.replace(/^```\w*\n?|```$/g, '').trim().split('\n')[0]; if (!T.active) throw new Error('Нет открытой сессии'); T.active.emu.paste(cmd); T.active.emu.focus && T.active.emu.focus(); } }] });
+    };
+    const sh = W.sheet({ title: 'Подсказать команду', body: inp, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Подсказать', kind: 'primary', icon: 'sparkles', onClick: go }] });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(sh.close); });
+  }
+  function termAi() {
+    if (!W.ai) return null;
+    return W.ai.button({ title: where(), text: screenText, actions: [
+      { label: 'Подсказать команду…', icon: 'terminal', run: () => askCmd() },
+      { label: 'Объяснить, что на экране', icon: 'info', prompt: 'Объясни простыми словами, что происходит в этом выводе терминала. Если есть ошибка — в чём причина и как исправить (команды — в блоках кода).' },
+      { label: 'Почему ошибка и как починить', icon: 'alert', prompt: 'Найди ошибку в этом выводе, объясни причину и дай пошаговое исправление командами.' },
+      { label: 'Объяснить команду', icon: 'code', prompt: 'Разбери последнюю введённую команду по частям: что делает каждый флаг. Есть ли риски?' },
+      { label: 'Сохранить как заметку', icon: 'note', chat: true, prompt: 'Сохрани из этого вывода терминала полезное (команды и что они делают) в заметку в папку «Сервер».' },
+    ] });
+  }
+  W.aiCtx.terminal = () => ({ label: where(), text: 'Открыт SSH-терминал ' + where() + '. Последний вывод:\n' + screenText().slice(-6000),
+    chips: [{ label: 'Что на экране?', prompt: 'Что происходит в терминале? Объясни.' }, { label: 'Как починить?', prompt: 'Видишь ошибку в терминале? Как починить?' }] });
 
   function zoom(d) {
     const n = Math.max(9, Math.min(28, fontSize() + d));

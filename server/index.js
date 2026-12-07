@@ -23,6 +23,7 @@ import { startNotes } from './lib/notes.js';
 import { registerTodo } from './routes/todo.js';
 import { startTodo } from './lib/todo.js';
 import { registerLearn } from './routes/learn.js';
+import { registerAi } from './routes/ai.js';
 import { startLearn } from './lib/learn.js';
 import { startMail } from './lib/mail.js';
 import { startWebmail } from './lib/webmail.js';
@@ -41,6 +42,7 @@ registerMail(r);
 registerNotes(r);
 registerTodo(r);
 registerLearn(r);
+registerAi(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);

@@ -8,6 +8,7 @@ import * as V from './vpn.js';
 import * as N from './notes.js';
 import * as T from './todo.js';
 import * as L from './learn.js';
+import * as AI from './ai.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -16,7 +17,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -145,6 +146,7 @@ const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.i
 
 const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n' +
   'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n' +
+  'ИИ — /ai вопрос или просьба: найдёт, создаст заметку или задачу, ответит. Опасное подтверждается в Workspace.\n' +
   'Карточки — /cards: покажу вопрос, ответ — по кнопке, оценишь — придёт следующая.\n' +
   'Задача — через /task: <code>/task Позвонить маме завтра в 18:00 !1 #дом</code> — в срок напомню.\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
@@ -172,6 +174,15 @@ async function command(chat, cmd, args = '') {
         { silent: true, buttons: [[{ text: '✅ Готово', data: 'td:' + t.id }, { text: '🗑 Удалить', data: 'tx:' + t.id }]] });
     }
     case 'cards': case 'learn': return sendCard(chat);
+    case 'ai': {
+      if (!args) return send(chat, 'Напиши вопрос после команды: <code>/ai что у меня на сегодня?</code>');
+      await call('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {});
+      let r;
+      try { r = await AI.ask(args, { ip: 'telegram' }); } catch (e) { return send(chat, '🤖 ' + esc(e.message)); }
+      const body = (r.text || (r.error ? '⚠️ ' + r.error : '…')).slice(0, 3800);
+      const extra = r.confirm ? '\n\n⏳ <b>Нужно подтверждение</b>: ' + esc(r.confirm.map((c) => c.name).join(', ')) + ' — открой Workspace → ИИ.' : '';
+      return send(chat, '🤖 ' + esc(body) + extra);
+    }
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
   }

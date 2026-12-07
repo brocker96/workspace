@@ -272,7 +272,21 @@
     const termEl = h('div.srv-term');
     const inp = h('input.input.mono.srv-cmd', { placeholder: s0.mc ? 'Команда сервера: say Привет, op ник, list…' : 'Ввод в программу (stdin)', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' });
     const status = h('span.faint');
-    ctx.body.append(h('div.srv-console.glass', termEl, h('div.srv-cmdrow', h('span.srv-prompt', '>'), inp, h('button.btn.sm.primary', { type: 'button', onclick: () => send() }, icon('send'), h('span.hide-phone', 'Отправить')))), h('div.srv-console-foot', status, h('span.faint', '↑↓ — история команд · Ctrl+L — очистить')));
+    const logText = () => { const sel = String(getSelection() || ''); return 'Сервер «' + s0.name + '» (' + s0.title + (s0.cfg.version ? ' ' + s0.cfg.version : '') + ', id=' + s0.id + '). ' + (sel.trim() ? 'Фрагмент консоли:\n' + sel : 'Последний вывод консоли:\n' + emu.text(true).split('\n').slice(-200).join('\n')); };
+    const askCmd = () => {
+      const q = h('input.input', { placeholder: s0.mc ? '«выдать игроку креатив», «поставить день и ясную погоду», «телепортировать всех на спавн»' : 'Что ввести в программу?' });
+      const go = (close) => { const v = q.value.trim(); if (!v) return; close();
+        W.ai.quick({ title: 'Команда сервера', prompt: 'Дай одну команду консоли для этого сервера, чтобы: «' + v + '». Без слэша в начале (это консоль). Ответь только командой.', text: logText().slice(-4000), apply: () => [{ label: 'В строку ввода', icon: 'down', run: (r) => { inp.value = r.trim().split('\n')[0].replace(/^[`/]+|`+$/g, ''); inp.focus(); } }] }); };
+      const sh = W.sheet({ title: 'Подсказать команду', body: q, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Подсказать', kind: 'primary', icon: 'sparkles', onClick: go }] });
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(sh.close); });
+    };
+    const aiB = W.ai && !W.isGuest() ? W.ai.button({ title: 'Консоль «' + s0.name + '»', text: logText, actions: [
+      { label: 'Разобрать лог', icon: 'info', prompt: 'Разбери этот лог сервера: что происходит, есть ли ошибки и предупреждения, на что обратить внимание. Коротко.' },
+      { label: 'Почему падает / ошибки', icon: 'alert', prompt: 'Найди в логе причину ошибок или падения и дай пошаговое исправление (конфиги, плагины, память, версия Java).' },
+      { label: 'Подсказать команду…', icon: 'terminal', run: () => askCmd() },
+      s0.mc ? { label: 'Оптимизировать сервер', icon: 'zap', chat: true, prompt: 'Посмотри настройки сервера id=' + s0.id + ' (servers_get, servers_properties, плагины) и предложи, как снизить лаги и потребление памяти. Ничего не меняй без моего «да».' } : null,
+    ].filter(Boolean) }) : null;
+    ctx.body.append(h('div.srv-console.glass', termEl, h('div.srv-cmdrow', h('span.srv-prompt', '>'), inp, aiB, h('button.btn.sm.primary', { type: 'button', onclick: () => send() }, icon('send'), h('span.hide-phone', 'Отправить')))), h('div.srv-console-foot', status, h('span.faint', '↑↓ — история команд · Ctrl+L — очистить')));
     const emu = new W.TermEmu(termEl, { fontSize: W.isPhone() ? 11 : 12.5, onData: () => {} });
     emu.fit();
     let hist = []; try { hist = JSON.parse(localStorage.getItem(HIST_KEY(s0.id)) || '[]'); } catch { /* */ }
@@ -314,10 +328,11 @@
     });
     termEl.addEventListener('click', () => { if (!getSelection().toString()) inp.focus(); });
     connect();
+    if (!W.isGuest() && W.aiCtx) W.aiCtx.servers = () => ({ label: 'Сервер «' + s0.name + '»', text: logText().slice(-12000), chips: [{ label: 'Что в логе?', prompt: 'Что происходит на сервере по логу?' }, { label: 'Есть ошибки?', prompt: 'Есть ли ошибки в логе сервера и как их исправить?' }] });
     // сервер перезапустился — переподключаемся к новому процессу
     let lastStarted = s0.started;
     const ro = new ResizeObserver(() => emu.fit()); ro.observe(termEl);
-    ctx.on(() => { closed = true; ro.disconnect(); if (ws) ws.close(); emu.dispose(); });
+    ctx.on(() => { closed = true; ro.disconnect(); if (ws) ws.close(); emu.dispose(); if (W.aiCtx) delete W.aiCtx.servers; });
     if (!W.isPhone()) setTimeout(() => inp.focus(), 50);
     return {
       fit: () => emu.fit(),

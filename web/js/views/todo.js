@@ -47,7 +47,8 @@
     const setHash = () => {
       const v = S.view === 'project' ? 'p' + S.project : S.view === 'tag' ? 't:' + encodeURIComponent(S.tag) : S.view;
       const hash = '#/m/tasks' + (v === 'today' ? '' : '/' + v);
-      if (location.hash !== hash) history.replaceState(null, '', hash);
+      // адрес меняем, только если эта вкладка сейчас открыта (фоновая догрузка не должна уводить адрес)
+      if (location.hash !== hash && /^#\/m\/tasks(\/|\?|$)/.test(location.hash || '')) history.replaceState(null, '', hash);
       const t = W.tabs && W.tabs.list().find((x) => x.key === 'm:tasks');
       if (t) t.hash = hash;
     };
@@ -192,12 +193,29 @@
         h('button.icon-btn.sm.td-m', { type: 'button', 'aria-label': 'Виды и проекты', onclick: () => W.sheet({ title: 'Задачи', body: h('div.td-side.in-sheet', ...sideContent().filter(Boolean)) }) }, icon('menu')),
         h('div.td-title', S.view === 'project' ? h('i.td-dot', { style: { background: (projectOf(S.project) || {}).color } }) : null, h('h2', viewTitle()),
           S.view === 'today' ? h('span.faint', longDay(today())) : null),
-        search,
+        search, aiHeadBtn(),
         canBoard() ? h('div.seg.td-seg', h('button' + (!board ? '.on' : ''), { type: 'button', 'aria-label': 'Список', title: 'Список', onclick: () => setMode('list') }, icon('menu')),
           h('button' + (board ? '.on' : ''), { type: 'button', 'aria-label': 'Доска', title: 'Доска', onclick: () => setMode('board') }, icon('grid'))) : null);
       main.replaceChildren(head, S.view === 'done' ? null : quickAdd(), h('div.td-body' + (board ? '.board' : '')));
       paintBody();
     }
+    function aiHeadBtn() {
+      if (!W.ai) return null;
+      return W.ai.button({ title: viewTitle(), text: () => listText(), chat: () => tasksCtx(), actions: [
+        { label: 'Спланировать день', icon: 'clock', chat: true, prompt: 'Посмотри мои задачи на сегодня и просроченные и составь реалистичный план на день: что первым, что перенести. Ничего не меняй без моего согласия.' },
+        { label: 'Разобрать просроченные', icon: 'alert', chat: true, prompt: 'Разбери просроченные задачи: что ещё актуально, что перенести и на когда, что можно удалить. Предложи и после моего ответа сделай.' },
+        { label: 'Разложить «Входящие» по проектам', icon: 'folder', chat: true, prompt: 'Разложи задачи без проекта по подходящим проектам (если проекта нет — предложи создать). Сначала покажи план.' },
+        { label: 'Итоги недели', icon: 'activity', chat: true, prompt: 'Подведи итоги недели по задачам: что сделано, что зависло, на что обратить внимание. Если хочешь — запиши итог в заметку дня.' },
+      ] });
+    }
+    function listText() { return viewTitle() + ':\n' + scope().slice(0, 300).map((t) => '- [' + (t.status === 'done' ? 'x' : ' ') + '] id=' + t.id + ' ' + t.title + (t.due ? ' (срок ' + t.due + (t.at ? ' ' + t.at : '') + ')' : '') + (t.priority ? ' !' + t.priority : '')).join('\n'); }
+    function tasksCtx() {
+      return { label: 'Задачи · ' + viewTitle(), text: 'Открыт раздел «Задачи», вид «' + viewTitle() + '».\n' + listText(),
+        chips: [{ label: 'План на день', prompt: 'Составь план на сегодня по моим задачам.' }, { label: 'Что горит?', prompt: 'Что из задач самое срочное и важное?' }, { label: 'Разбей большую задачу', prompt: 'Найди в списке самую большую задачу и разбей её на шаги (чек-лист).' }] };
+    }
+    W.aiCtx.tasks = tasksCtx;
+    const onAi = () => load();
+    document.addEventListener('ai:changed', onAi);
     function setMode(m) { S.mode = m; localStorage.setItem(MODE_KEY, m); renderMain(); }
     function paintBody() {
       const body = main.querySelector('.td-body');
@@ -252,7 +270,12 @@
       input.addEventListener('input', preview);
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } if (e.key === 'Escape') { input.value = ''; chips.replaceChildren(); input.blur(); } });
       btn.onclick = add;
-      return h('div.td-quick', h('div.td-quick-row', input, btn), chips);
+      const ai = W.ai && W.ai.button({ title: 'Новые задачи', text: () => input.value.trim(), actions: [
+        { label: 'Разобрать текст на задачи', icon: 'tasks', chat: true, prompt: (t) => (t ? 'Поставь задачи из этого текста (каждое дело — отдельная задача, сроки и приоритеты — если понятны из текста' + (S.view === 'project' && projectOf(S.project) ? ', проект «' + projectOf(S.project).name + '»' : '') + '):\n\n' + t : 'Помоги набросать задачи: спроси, что мне нужно сделать, и поставь их.') },
+        { label: 'Сформулировать лучше', icon: 'edit', prompt: 'Переформулируй это как одну понятную задачу для списка дел: начни с глагола, коротко. Сохрани даты, время, !приоритет, #теги и @проект как есть. Ответь только текстом задачи.', apply: () => [{ label: 'Подставить', icon: 'check', run: (r) => { input.value = r.trim().split('\n')[0]; input.dispatchEvent(new Event('input')); input.focus(); } }] },
+      ] });
+      if (ai) input.addEventListener('input', () => ai.classList.toggle('lit', input.value.trim().length > 40));
+      return h('div.td-quick', h('div.td-quick-row', input, ai, btn), chips);
     }
 
     /* ---------- список ---------- */
@@ -443,11 +466,19 @@
       });
       desc.addEventListener('blur', () => { if (desc.value.trim()) { editing = false; paintDesc(); } });
       paintDesc();
+      const aiT = () => 'Задача: ' + title.value + (desc.value.trim() ? '\n\nОписание:\n' + desc.value : '') + (cl.length ? '\n\nЧек-лист:\n' + cl.map((x) => '- ' + x.t).join('\n') : '');
+      const aiBtn = W.ai && W.ai.button({ label: 'ИИ', title: 'Задача «' + t.title + '»', text: aiT, actions: [
+        { label: 'Разбить на шаги (чек-лист)', icon: 'tasks', prompt: 'Разбей задачу на 3–10 конкретных шагов. Ответь только списком, каждый шаг — отдельной строкой, начиная с «- ».', apply: () => [{ label: 'Добавить в чек-лист', icon: 'plus', run: (r) => { for (const l of r.split('\n')) { const x = l.replace(/^\s*(?:[-*•]|\d+[.)])\s*(\[[ x]\]\s*)?/, '').trim(); if (x) cl.push({ t: x.slice(0, 300), done: false }); } paintCl(); } }] },
+        { label: 'Написать описание и план', icon: 'note', prompt: 'Напиши для этой задачи короткое описание: зачем, что получится в итоге и план действий. Markdown, без воды.', apply: () => [{ label: 'В описание', icon: 'check', run: (r) => { desc.value = (desc.value.trim() ? desc.value.trim() + '\n\n' : '') + r.trim(); editing = false; paintDesc(); } }] },
+        { label: 'Как это сделать?', icon: 'sparkles', prompt: 'Подскажи, как лучше всего выполнить эту задачу: подход, подводные камни, сколько примерно займёт.' },
+        { label: 'Сформулировать лучше', icon: 'edit', prompt: 'Переформулируй название задачи: коротко, начни с глагола, конкретно. Ответь только названием.', apply: () => [{ label: 'Подставить', icon: 'check', run: (r) => { title.value = r.trim().split('\n')[0].slice(0, 300); grow(); } }] },
+        { label: 'Заметка по задаче', icon: 'link', chat: true, prompt: () => 'Создай заметку для задачи id=' + t.id + ' «' + t.title + '» с планом и материалами и добавь ссылку [[на неё]] в описание задачи.' },
+      ] });
       const info = h('p.td-info.faint', 'Создана ' + new Date(t.created).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) +
         (t.count ? ' · выполнена ' + t.count + ' раз' : '') + (t.done && t.status === 'done' ? ' · готово ' + new Date(t.done).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''));
 
       const s = W.sheet({ title: 'Задача', wide: true, body: [
-        h('div.td-t-head', h('button.td-check.p' + t.priority + (t.status === 'done' ? '.on' : ''), { type: 'button', role: 'checkbox', 'aria-checked': String(t.status === 'done'), 'aria-label': t.status === 'done' ? 'Вернуть в работу' : 'Выполнено' }, icon('check')), title),
+        h('div.td-t-head', aiBtn, h('button.td-check.p' + t.priority + (t.status === 'done' ? '.on' : ''), { type: 'button', role: 'checkbox', 'aria-checked': String(t.status === 'done'), 'aria-label': t.status === 'done' ? 'Вернуть в работу' : 'Выполнено' }, icon('check')), title),
         h('div.td-grid',
           h('label.field', h('span', 'Проект'), project),
           h('label.field', h('span', 'Статус'), status),
@@ -498,7 +529,7 @@
       el: page, title: 'Задачи',
       tabTitle: () => (S.view === 'today' ? '' : viewTitle()),
       onShow: () => load(),
-      destroy: () => { removeEventListener('keydown', onKey); clearInterval(poll); W.tasksApi = null; },
+      destroy: () => { removeEventListener('keydown', onKey); clearInterval(poll); W.tasksApi = null; document.removeEventListener('ai:changed', onAi); if (W.aiCtx.tasks === tasksCtx) delete W.aiCtx.tasks; },
     };
   };
 

@@ -179,7 +179,7 @@
           h('button.btn.sm', { type: 'button', onclick: () => compose(replyOf(m, false)) }, h('span', 'Ответить')),
           h('button.btn.sm.ghost', { type: 'button', onclick: () => compose(replyOf(m, true)) }, h('span', 'Всем')),
           h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Переслать', onclick: () => compose(forwardOf(m)) }, icon('right'), h('span.wm-hide-s', 'Переслать')),
-          h('div.spacer'), star, spamBtn,
+          h('div.spacer'), aiRead(m), star, spamBtn,
           h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Удалить', onclick: () => delMsg() }, icon('trash')), more),
         h('div.wm-head', h('h2', m.subject || '(без темы)', m.spam ? h('span.badge.warn', 'похоже на спам') : null),
           h('div.wm-from', h('div.wm-av', (who(m.from[0]) || '?').trim()[0].toUpperCase()),
@@ -187,6 +187,28 @@
           line('Кому', m.to), line('Копия', m.cc)),
         ...(atts ? [atts] : []), body);
     }
+    /* ---------- ИИ: пересказ, ответ, задачи из письма ---------- */
+    const aiOn = () => W.ai && !W.isGuest();
+    const msgText = (m) => 'От: ' + (m.from[0] ? fullAddr(m.from[0]) : '') + '\nКому: ' + m.to.map(fullAddr).join(', ') + '\nДата: ' + long(m.date) + '\nТема: ' + (m.subject || '') + '\n\n' + (m.text || '(письмо только в HTML)').slice(0, 40000);
+    function aiRead(m) {
+      if (!aiOn()) return null;
+      return W.ai.button({ label: 'ИИ', title: 'Письмо «' + (m.subject || '') + '»', text: () => msgText(m), actions: [
+        { label: 'Кратко: о чём письмо', icon: 'note', prompt: 'Перескажи письмо в 2–4 пунктах: суть, что от меня хотят, сроки.' },
+        { label: 'Ответить с ИИ', icon: 'send', prompt: 'Напиши ответ на это письмо от моего имени: вежливо, по делу, на языке письма. Только текст ответа, без темы и без цитаты.', apply: () => [{ label: 'Открыть ответ', icon: 'send', run: (r) => { const p = replyOf(m, false); compose({ ...p, text: r.trim() + '\n' + p.text }); } }] },
+        { label: 'Перевести на русский', icon: 'globe', prompt: 'Переведи письмо на русский. Сохрани структуру.' },
+        { label: 'Задачи из письма', icon: 'tasks', chat: true, prompt: 'Найди в этом письме дела и сроки для меня и поставь задачи (в описании укажи, от кого письмо и тему).' },
+        { label: 'Сохранить в заметки', icon: 'note', chat: true, prompt: 'Сохрани суть этого письма в заметку в папку «Почта» (кратко, с отправителем, датой и важными деталями).' },
+        { label: 'Это спам или фишинг?', icon: 'shieldCheck', prompt: 'Оцени, похоже ли письмо на фишинг или мошенничество. Перечисли признаки за и против, вывод — одной строкой.' },
+      ] });
+    }
+    W.aiCtx.mail = () => {
+      if (!S.box) return null;
+      const m = S.msg;
+      return { label: m ? 'Письмо «' + (m.subject || '(без темы)').slice(0, 40) + '»' : 'Почта · ' + S.box.addr,
+        text: 'Открыта почта, ящик id=' + S.box.id + ' ' + S.box.addr + ', папка «' + S.folder + '».' + (m ? '\nОткрыто письмо:\n' + msgText(m) : '\nПисьма в списке:\n' + ((S.list && S.list.messages) || []).slice(0, 40).map((x) => '- ' + (x.from && x.from[0] ? who(x.from[0]) : '') + ': ' + (x.subject || '') + (x.seen ? '' : ' (новое)')).join('\n')),
+        chips: m ? [{ label: 'О чём письмо?', prompt: 'Кратко: о чём это письмо и что от меня хотят?' }, { label: 'Набросай ответ', prompt: 'Набросай ответ на это письмо (черновиком, не отправляй).' }]
+          : [{ label: 'Что важного?', prompt: 'Посмотри непрочитанные письма и скажи, что из них важно.' }] };
+    };
     async function flag(b, okMsg) {
       if (!(await act(() => api.post(base() + '/flags' + q(), { uids: [S.msg.uid], ...b }), okMsg))) return;
       if (b.flagged !== undefined) S.msg.flagged = b.flagged;
@@ -292,7 +314,13 @@
         h('div.wm-fromline', h('span.faint', 'От'), h('b', (S.box.name ? S.box.name + ' <' + S.box.addr + '>' : S.box.addr))),
         h('div.wm-torow', to, h('button.btn.sm.ghost', { type: 'button', onclick: (e) => { ccRow.hidden = false; e.currentTarget.remove(); cc.focus(); }, hidden: !ccRow.hidden }, 'Копия')),
         ccRow, subj, text, chips,
-        h('div.row', h('button.btn.sm.ghost', { type: 'button', onclick: () => pick.click() }, icon('file'), 'Прикрепить'), pick)],
+        h('div.row', h('button.btn.sm.ghost', { type: 'button', onclick: () => pick.click() }, icon('file'), 'Прикрепить'), pick,
+          aiOn() ? W.ai.button({ label: 'ИИ', title: 'Письмо', text: () => (subj.value ? 'Тема: ' + subj.value + '\n\n' : '') + W.ai.taText(text), actions: [
+            { label: 'Написать по теме', icon: 'edit', prompt: () => 'Напиши письмо' + (to.value ? ' для ' + to.value : '') + (subj.value ? ' на тему «' + subj.value + '»' : '') + '. Учти мои заметки в тексте, если они есть. Только текст письма, без темы.', apply: () => [{ label: 'Вставить', icon: 'check', run: (r) => W.ai.put(text, r, text.value.trim() ? 'replace' : 'after') }] },
+            { label: 'Вежливее и формальнее', icon: 'sparkles', prompt: 'Перепиши письмо вежливее и в деловом стиле. Только текст.', apply: () => [{ label: 'Заменить', icon: 'check', run: (r) => W.ai.put(text, r, 'replace') }] },
+            ...W.ai.writeActions(text),
+            { label: 'Придумать тему', icon: 'hash', prompt: 'Придумай короткую тему для этого письма. Ответь только темой.', apply: () => [{ label: 'Поставить тему', icon: 'check', run: (r) => { subj.value = r.trim().split('\n')[0]; } }] },
+          ] }) : null)],
       actions: [
         { label: 'В черновики', kind: 'ghost', onClick: async (close) => {
           try { const r = await api.post(base() + '/draft', await payload()); draftUid = r.uid; close(); W.toast('Черновик сохранён', 'ok'); loadFolders(); if (S.folders.find((x) => x.path === S.folder)?.special === '\\Drafts') loadList(); } catch (e) { W.toast(e.message, 'bad'); }
@@ -307,6 +335,6 @@
 
     start();
     timer = setInterval(refresh, 30000);
-    return { el: page, title: 'Почта', destroy: () => clearInterval(timer), onShow: () => { if (S.box) refresh(); } };
+    return { el: page, title: 'Почта', destroy: () => { clearInterval(timer); if (W.aiCtx) delete W.aiCtx.mail; }, onShow: () => { if (S.box) refresh(); } };
   };
 })();

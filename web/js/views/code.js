@@ -653,12 +653,54 @@
       C.project.src === 'local' ? [
         ui.runBtn = h('button.icon-btn.sm.c-run', { type: 'button', onclick: () => C.run.runMain() }, icon('play')),
         h('button.icon-btn.sm', { type: 'button', title: 'Задачи: сборка, запуск, тесты', 'aria-label': 'Задачи', onclick: (e) => C.run.menu(e.currentTarget) }, icon('zap'))] : null,
+      codeAi(),
       h('button.icon-btn.sm', { type: 'button', title: 'Перейти к файлу (' + MOD + 'P)', 'aria-label': 'Перейти к файлу', onclick: quickOpen }, icon('search')),
       h('button.icon-btn.sm', { type: 'button', title: 'Сохранить (' + MOD + 'S)', 'aria-label': 'Сохранить', onclick: () => save() }, icon('check')));
     page.append(head, h('div.c-body', ui.side, h('div.c-scrim', { onclick: () => setSide(false) }), h('div.c-main.glass', ui.stage, C.run ? C.run.panel() : null, ui.status), ), ui.keys);
     paintSide(); paintTabs(); paintStage(); paintStatus(); paintKeys(); paintRunBtn();
     if (C.project.src === 'local' && !C.git) loadGit();
   }
+  /* ---------- ИИ: объяснить, починить, дописать код ---------- */
+  const unfence = (r) => { const m = /```[\w+-]*\n([\s\S]*?)```/.exec(r); return (m ? m[1] : r).replace(/\n$/, ''); };
+  function edSel() {
+    const t = C.active; if (!t || !t.ed) return null;
+    const ta = t.ed.ta, a = ta.selectionStart, b = ta.selectionEnd;
+    return { t, a, b, sel: a !== b, text: a !== b ? ta.value.slice(a, b) : ta.value };
+  }
+  function codeText() {
+    const x = edSel(); if (!x) return '';
+    return 'Файл: ' + x.t.rel + ' (' + (x.t.lang || 'text') + ')' + (x.sel ? ', выделенный фрагмент' : '') + ':\n```' + (x.t.lang || '') + '\n' + x.text.slice(0, 120000) + '\n```';
+  }
+  function putCode(mode) {
+    const x = edSel(); if (!x) throw new Error('Нет открытого файла');
+    return (r) => { const code = unfence(r); if (mode === 'replace') x.t.ed.insert(code, x.sel ? x.a : 0, x.sel ? x.b : x.t.ed.ta.value.length); else x.t.ed.insert(code + '\n', x.b, x.b); };
+  }
+  function genSheet() {
+    const x = edSel();
+    const inp = h('textarea.input', { rows: 3, placeholder: 'Что написать: «функция, которая парсит дату из строки», «обработчик команды /home для плагина»…' });
+    const go = (close) => {
+      const v = inp.value.trim(); if (!v) return; close();
+      W.ai.quick({ title: 'Код', prompt: 'Напиши код: ' + v + '. Учитывай язык, стиль и окружение файла. Ответь только кодом в одном блоке.', text: codeText().slice(0, 60000), apply: () => [{ label: 'Вставить в курсор', icon: 'down', run: (r) => { if (!x) throw new Error('Нет открытого файла'); x.t.ed.insert(unfence(r) + '\n', x.b, x.b); } }] });
+    };
+    const sh = W.sheet({ title: 'Написать код', body: inp, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Написать', kind: 'primary', icon: 'sparkles', onClick: go }] });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(sh.close); });
+  }
+  function codeAi() {
+    if (!W.ai) return null;
+    const R = (label = 'Заменить') => () => [{ label, icon: 'check', run: (r) => putCode('replace')(r) }];
+    return W.ai.button({ title: C.active ? C.active.rel : 'Код', text: codeText, actions: [
+      { label: 'Объяснить код', icon: 'info', prompt: 'Объясни, что делает этот код: общая идея, затем важные места. Коротко.' },
+      { label: 'Найти ошибки', icon: 'alert', prompt: 'Найди ошибки, уязвимости и опасные места в этом коде. Для каждой — строка, в чём проблема и как исправить.' },
+      { label: 'Исправить и улучшить', icon: 'check', prompt: 'Исправь ошибки и улучши этот код, не меняя поведение без необходимости. Ответь только итоговым кодом фрагмента в одном блоке.', apply: R() },
+      { label: 'Добавить комментарии', icon: 'edit', prompt: 'Добавь понятные комментарии к этому коду (на русском), сам код не меняй. Ответь только кодом в одном блоке.', apply: R() },
+      { label: 'Упростить', icon: 'layers', prompt: 'Упрости и сделай код читаемее, поведение сохрани. Ответь только кодом в одном блоке.', apply: R() },
+      { label: 'Написать код…', icon: 'plus', run: () => genSheet() },
+      { label: 'Написать тесты', icon: 'play', prompt: 'Напиши тесты для этого кода на подходящем для языка фреймворке. Только код.' },
+      { label: 'Ревью изменений (git)', icon: 'git', chat: true, prompt: () => 'Сделай ревью: вот что я поменял. Найди ошибки и что улучшить.\n\n' + (C.git && C.git.files ? 'Изменённые файлы: ' + C.git.files.map((f) => f.path || f.file || f).join(', ') : '') },
+    ] });
+  }
+  W.aiCtx.code = () => C.project ? { label: C.active ? C.active.rel : C.project.name, text: 'Открыт проект «' + C.project.name + '» (' + C.project.path + ')' + (C.active && C.active.ed ? '.\n' + codeText().slice(0, 50000) : '.'),
+    chips: [{ label: 'Объясни файл', prompt: 'Объясни, что делает открытый файл.' }, { label: 'Найди баги', prompt: 'Найди ошибки в открытом файле.' }, { label: 'Что улучшить?', prompt: 'Что улучшить в открытом коде?' }] } : null;
   function setSide(open, panel) {
     if (panel) C.side = panel;
     if (W.isPhone()) C.sideOpen = open;
