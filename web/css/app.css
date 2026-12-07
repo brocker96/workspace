@@ -965,8 +965,8 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
 .c-ghead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px 2px; font-size: 11.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; font-weight: 650; }
 .c-gtoggle { border: 0; background: none; cursor: pointer; justify-content: flex-start; width: 100%; color: var(--faint); }
 .c-gtoggle span { display: inline-flex; align-items: center; gap: 4px; }
-.c-chk { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.c-link { border: 0; background: none; color: #93c5fd; font-size: 11.5px; cursor: pointer; text-transform: none; letter-spacing: 0; padding: 0; }
+.c-chk { display: flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.c-link { border: 0; background: none; color: #93c5fd; font-size: 11.5px; cursor: pointer; text-transform: none; letter-spacing: 0; padding: 0; white-space: nowrap; }
 .c-link:hover { text-decoration: underline; }
 .c-gfile { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 2px 0 4px; border-radius: 7px; }
 .c-gfile:hover { background: rgba(148, 163, 184, .07); }

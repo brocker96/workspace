@@ -407,7 +407,8 @@
       else el = h('div.f-pv-none', kindIcon(f.kind, true), h('p', 'Предпросмотра для этого типа нет'), h('button.btn.primary', { type: 'button', onclick: () => dl(rawUrl(f.path, true)) }, icon('download'), 'Скачать'));
       stage.replaceChildren(el);
       nav.replaceChildren(
-        f.kind === 'text' ? h('button.btn.sm', { type: 'button', onclick: () => { s.close(); W.go('#/m/code?file=' + enc(f.path) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')); } }, icon('code'), h('span.hide-phone', 'В редакторе')) : null,
+        f.kind === 'text' ? h('button.btn.sm', { type: 'button', onclick: () => { s.close(); editText(f.path, onChange); } }, icon('edit'), h('span.hide-phone', 'Править')) : null,
+        f.kind === 'text' ? h('button.icon-btn', { type: 'button', 'aria-label': 'Открыть в редакторе кода', title: 'Открыть в редакторе кода', onclick: () => { s.close(); W.go('#/m/code?file=' + enc(f.path) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')); } }, icon('code')) : null,
         SRC === 'local' ? h('button.icon-btn', { type: 'button', 'aria-label': 'Ссылка', title: 'Ссылка для скачивания', onclick: () => shareSheet(f.path) }, icon('link')) : null,
         h('button.icon-btn', { type: 'button', 'aria-label': 'Скачать', title: 'Скачать', onclick: () => dl(rawUrl(f.path, true)) }, icon('download')),
         h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть', title: 'Закрыть', onclick: () => s.close() }, icon('x')));
