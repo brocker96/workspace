@@ -143,8 +143,25 @@ sed -e "s#/var/lib/workspace/files#$FILES_DIR#g" "$APP_DIR/deploy/workspace-runn
 chmod 0644 /etc/systemd/system/workspace-runner.service
 systemctl daemon-reload
 systemctl enable --quiet workspace-runner
-systemctl restart workspace-runner
+# перезапуск раннера останавливает «Серверы» — делаем его, только если поменялся сам раннер или его юнит
+RUN_VER=$(cat "$APP_DIR/server/runner.js" /etc/systemd/system/workspace-runner.service | sha256sum | cut -c1-16)
+if ! systemctl is-active --quiet workspace-runner; then systemctl start workspace-runner
+elif [ "$(cat "$RUN_HOME/.ver" 2>/dev/null)" != "$RUN_VER" ]; then
+  echo "  ${c_dim}раннер обновился — перезапускаю (запущенные серверы получат stop и сохранят миры)${c_0}"
+  systemctl restart workspace-runner
+fi
+echo "$RUN_VER" > "$RUN_HOME/.ver"
 ok "служба workspace-runner (пользователь wsrun, видит только $FILES_DIR)"
+
+# порты «Серверов»: root-служба сверяет правила ufw со списком из Workspace (ports.json)
+for u in workspace-ports.service workspace-ports.path; do
+  sed -e "s#/var/lib/workspace/#$DATA_DIR/#g" -e "s#/opt/workspace/#$APP_DIR/#g" "$APP_DIR/deploy/$u" > "/etc/systemd/system/$u"
+  chmod 0644 "/etc/systemd/system/$u"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now workspace-ports.path
+systemctl start workspace-ports.service || true
+ok "порты серверов: ufw открывает и закрывает их сам (только правила с пометкой workspace-srv)"
 
 step "Права для мониторинга"
 # журнал: группа systemd-journal выдаётся через SupplementaryGroups в юните

@@ -1,0 +1,51 @@
+// «Серверы»: список, создание, управление, консоль, порты, плагины, server.properties.
+import os from 'node:os';
+import * as V from '../lib/servers.js';
+import { fail } from '../lib/http.js';
+import { logEvent } from '../lib/db.js';
+import { guardUpgrade } from './term.js';
+import { rejectUpgrade } from '../lib/ws.js';
+import { pipeJob } from './code.js';
+
+const id = (ctx) => +ctx.params.id;
+const act = (fn, kind) => async (ctx) => { const r = await fn(id(ctx)); logEvent('server-' + kind, { ip: ctx.ip, ua: ctx.ua, detail: (V.get(id(ctx)) || {}).name }); return r; };
+
+export function registerServers(r) {
+  r.get('/api/servers', async () => ({ servers: await V.list(), firewall: V.firewall(), ram: os.totalmem(), cores: os.cpus().length }));
+  r.get('/api/servers/meta', () => ({ kinds: V.KINDS, java: V.javaList(), ram: os.totalmem(), firewall: V.firewall() }));
+  r.get('/api/servers/versions', async (ctx) => ({ versions: await V.versions(ctx.query.get('kind')) }));
+  r.get('/api/servers/port', (ctx) => {
+    const q = ctx.query;
+    if (q.get('suggest')) return { port: V.suggestPort(q.get('suggest'), q.get('id') || null) };
+    return V.portFree(q.get('port'), q.get('proto') || 'tcp', q.get('id') || null);
+  });
+  r.post('/api/servers', async (ctx) => ({ server: await V.create(ctx.body) }));
+  r.get('/api/servers/:id', async (ctx) => ({ server: await V.detail(id(ctx), ctx.query.get('fresh') === '1') }));
+  r.put('/api/servers/:id', (ctx) => ({ server: V.update(id(ctx), ctx.body) }));
+  r.del('/api/servers/:id', (ctx) => V.remove(id(ctx), ctx.query.get('files') === '1'));
+  r.post('/api/servers/:id/start', act(V.start, 'start'));
+  r.post('/api/servers/:id/stop', act(V.stop, 'stop'));
+  r.post('/api/servers/:id/restart', act(V.restart, 'restart'));
+  r.post('/api/servers/:id/kill', act(V.kill, 'kill'));
+  r.post('/api/servers/:id/command', (ctx) => V.command(id(ctx), ctx.body.cmd));
+  r.post('/api/servers/:id/install', (ctx) => V.install(id(ctx), ctx.body.version));
+  r.post('/api/servers/:id/eula', (ctx) => V.acceptEula(id(ctx)));
+  r.post('/api/servers/:id/deps', (ctx) => V.deps(id(ctx)));
+  r.get('/api/servers/:id/properties', (ctx) => V.properties(id(ctx)));
+  r.put('/api/servers/:id/properties', (ctx) => V.setProperties(id(ctx), ctx.body.props || {}));
+  r.get('/api/servers/:id/plugins', (ctx) => V.plugins(id(ctx)));
+  r.post('/api/servers/:id/plugins', (ctx) => V.addPlugin(id(ctx), ctx.body.from));
+  r.post('/api/servers/:id/plugins/toggle', (ctx) => V.togglePlugin(id(ctx), ctx.body.name));
+}
+
+/** WebSocket /api/servers/console?id=<сервер>[&deps=1] — вывод и ввод консоли */
+export function serversUpgrade(req, socket, head) {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/api/servers/console') return rejectUpgrade(socket, 404, 'Not Found');
+  const ws = guardUpgrade(req, socket, head);
+  if (!ws) return;
+  const s = V.get(url.searchParams.get('id'));
+  if (!s) { ws.json({ t: 'error', code: 'gone', msg: 'Нет такого сервера' }); ws.close(4004, 'gone'); return; }
+  const job = (url.searchParams.get('deps') === '1' ? 'srvdeps-' : 'srv-') + s.id;
+  pipeJob(ws, job, { input: true }).catch((e) => { ws.json({ t: 'error', code: e.code || null, msg: e.status ? e.message : 'Ошибка на сервере' }); ws.close(4000, 'error'); });
+}

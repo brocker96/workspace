@@ -1,5 +1,5 @@
 [Unit]
-Description=Workspace Runner — сборка и запуск кода, языковые серверы
+Description=Workspace Runner — сборка и запуск кода, языковые серверы, «Серверы»
 After=network-online.target
 Wants=network-online.target
 # Workspace подключается к сокету этой службы; сама служба от Workspace не зависит,
@@ -17,9 +17,9 @@ ExecStartPre=+/usr/bin/install -d -m 0750 -o wsrun -g workspace /run/workspace-r
 ExecStart=/usr/bin/node /opt/workspace/server/runner.js --socket /run/workspace-runner/runner.sock --root /var/lib/workspace/files --home /var/lib/workspace-runner
 Restart=always
 RestartSec=3
-# при остановке службы — мягко гасим все задачи (Ctrl+C, через 15 с — принудительно)
+# при остановке службы — мягко гасим все задачи: игровым серверам — stop (сохранят миры), остальным — TERM
 KillMode=mixed
-TimeoutStopSec=20
+TimeoutStopSec=90
 
 # Ограничения: свои программы не съедят весь сервер
 MemoryMax=70%

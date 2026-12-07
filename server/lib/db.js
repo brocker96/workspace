@@ -99,6 +99,19 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, user TEXT NOT NULL,
      root TEXT NOT NULL DEFAULT '', vault TEXT, hostkey TEXT, created INTEGER NOT NULL, used INTEGER
    );`,
+  // #5 — этап 5.4: серверы (игровые и любые свои программы). want — должен ли работать сейчас (сторож поднимает)
+  `CREATE TABLE servers (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     kind TEXT NOT NULL,               -- paper | velocity | jar | python | node | custom
+     dir TEXT NOT NULL,                -- папка в хранилище файлов
+     cfg TEXT NOT NULL DEFAULT '{}',
+     ports TEXT NOT NULL DEFAULT '[]', -- [{port, proto, name, open}]
+     autostart INTEGER NOT NULL DEFAULT 0,
+     restart INTEGER NOT NULL DEFAULT 1,
+     want INTEGER NOT NULL DEFAULT 0,
+     created INTEGER NOT NULL
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

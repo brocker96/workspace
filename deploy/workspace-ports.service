@@ -1,0 +1,10 @@
+[Unit]
+Description=Workspace — открыть в ufw порты «Серверов» (только правила workspace-srv)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/workspace/deploy/ports-sync.py /var/lib/workspace/ports.json /var/lib/workspace/ports.status
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

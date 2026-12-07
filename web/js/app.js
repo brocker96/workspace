@@ -252,6 +252,7 @@
     if (W.termCommands) list.push(...W.termCommands());
     if (W.codeCommands) list.push(...W.codeCommands());
     if (W.vaultCommands) list.push(...W.vaultCommands());
+    if (W.serversCommands) list.push(...W.serversCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
     list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
