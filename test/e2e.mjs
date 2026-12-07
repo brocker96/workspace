@@ -5,6 +5,9 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hotp } from '../server/lib/auth.js';
+import zlib from 'node:zlib';
+import os from 'node:os';
+import { startSftp, makeKeys } from './sftp-server.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -80,6 +83,16 @@ await page.locator('.chart svg').first().waitFor();
 ok(await page.locator('.chart-card').count() === 4, 'мониторинг: 4 графика');
 await page.locator('.ptable tbody tr').first().waitFor();
 ok(true, 'мониторинг: таблица процессов');
+{
+  const st = await page.evaluate(async () => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise((r) => setTimeout(r, 150));
+    const r = { y: scrollY, side: document.querySelector('.side').getBoundingClientRect().top, top: document.querySelector('.topbar').getBoundingClientRect().top };
+    window.scrollTo(0, 0);
+    return r;
+  });
+  ok(st.y > 100 && Math.abs(st.side) < 1 && Math.abs(st.top) < 1, 'меню и шапка стоят на месте при прокрутке (' + JSON.stringify(st) + ')');
+}
 await page.locator('.chart').first().hover({ position: { x: 200, y: 60 } });
 ok(await page.locator('.chart.hover .chart-tip').first().isVisible(), 'подсказка графика при наведении');
 await shot(page, 'm1-overview');
@@ -136,6 +149,312 @@ ok(true, 'правила сохраняются');
 await page.locator('.nav-item[data-id="monitor"] .cnt').waitFor({ timeout: 35000 }).catch(() => {});
 ok(await page.locator('.nav-item[data-id="monitor"] .cnt').count() === 1, 'счётчик упавших в меню');
 
+// пароли
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: URL });
+const MASTER = 'тихий синий кит плывёт';
+await page.goto(URL + '/#/m/vault');
+await page.getByText('Новое хранилище паролей').waitFor();
+await page.getByPlaceholder('минимум 10 символов').fill(MASTER);
+await page.locator('.v-str').waitFor();
+await page.getByPlaceholder('ещё раз').fill(MASTER);
+await shot(page, 'v1-create');
+await page.getByRole('button', { name: 'Создать хранилище' }).click();
+await page.getByText('Подтверди, что запомнил').waitFor();
+await page.locator('.v-check input').check();
+await page.getByRole('button', { name: 'Создать хранилище' }).click();
+await page.getByText('Пока пусто').waitFor();
+ok(true, 'хранилище создано');
+await page.locator('.v-list .kind', { hasText: 'Логин' }).click();
+let sh = page.locator('.sheet', { hasText: 'Новая запись' });
+await sh.getByPlaceholder('например, GitHub').fill('GitHub');
+await sh.getByPlaceholder('me@example.com').fill('brocker');
+await sh.getByRole('button', { name: 'Сгенерировать пароль' }).click();
+await page.locator('.sheet', { hasText: 'Генератор' }).getByRole('button', { name: 'Использовать' }).click();
+const genPass = await sh.locator('.pw-wrap input').inputValue();
+ok(genPass.length >= 16, 'пароль из генератора подставлен');
+await sh.getByPlaceholder('https://…').fill('github.com');
+await sh.getByPlaceholder('секрет или otpauth://…').fill('otpauth://totp/GitHub:brocker?secret=JBSWY3DPEHPK3PXP&issuer=GitHub');
+await sh.getByText('Сейчас код').waitFor();
+await shot(page, 'v2-edit');
+await sh.getByRole('button', { name: 'Сохранить' }).click();
+await page.locator('.v-otp').waitFor();
+const shownCode = (await page.locator('.v-otp').textContent()).replace(/\s/g, '');
+const step = Math.floor(Date.now() / 30000);
+ok([hotp('JBSWY3DPEHPK3PXP', step), hotp('JBSWY3DPEHPK3PXP', step - 1)].includes(shownCode), 'код 2FA совпадает с эталоном (' + shownCode + ')');
+async function addLogin(name, user, pass) {
+  await page.locator('.hero').getByRole('button', { name: 'Добавить' }).click();
+  await page.getByRole('menuitem', { name: 'Логин' }).click();
+  const s2 = page.locator('.sheet', { hasText: 'Новая запись' });
+  await s2.getByPlaceholder('например, GitHub').fill(name);
+  await s2.getByPlaceholder('me@example.com').fill(user);
+  await s2.locator('.pw-wrap input').fill(pass);
+  await s2.getByRole('button', { name: 'Сохранить' }).click();
+  await s2.waitFor({ state: 'detached' });
+}
+await addLogin('Почта', 'me@mail.ru', 'qwerty123');
+await addLogin('Форум', 'brocker', 'qwerty123');
+await page.locator('.hero').getByRole('button', { name: 'Добавить' }).click();
+await page.getByRole('menuitem', { name: 'Карта' }).click();
+sh = page.locator('.sheet', { hasText: 'Новая запись' });
+await sh.getByPlaceholder('например, GitHub').fill('Тинькофф');
+await sh.getByPlaceholder('0000 0000 0000 0000').fill('4111 1111 1111 1111');
+await sh.getByPlaceholder('ММ/ГГ').fill('12/29');
+await sh.getByRole('button', { name: 'Сохранить' }).click();
+await page.getByText('•••• 1111').waitFor();
+ok(await page.locator('.v-row').count() === 4, 'в списке 4 записи');
+await page.locator('.v-search').fill('почт');
+await page.waitForTimeout(200);
+ok(await page.locator('.v-row').count() === 1, 'поиск фильтрует');
+await page.locator('.v-search').fill('');
+await page.locator('.v-row', { hasText: 'GitHub' }).click();
+await page.locator('.v-detail .v-otp').waitFor();
+await page.waitForTimeout(300);
+await shot(page, 'v3-list');
+await page.locator('.v-detail').getByRole('button', { name: 'Скопировать Пароль' }).click();
+ok(await page.evaluate(() => navigator.clipboard.readText()) === genPass, 'пароль копируется в буфер');
+
+// Ctrl+K
+await page.keyboard.press('Control+K');
+await page.keyboard.type('Пароль: Почта');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(200);
+ok(await page.evaluate(() => navigator.clipboard.readText()) === 'qwerty123', 'Ctrl+K копирует пароль записи');
+
+// здоровье и генератор
+await page.getByRole('link', { name: 'Здоровье' }).click();
+await page.locator('.v-score-n').waitFor();
+ok(await page.locator('.v-hgroup', { hasText: 'Повторяются' }).locator('.badge').textContent() === '2', 'здоровье: найдены повторы');
+ok(await page.locator('.v-hgroup', { hasText: 'Слабые' }).locator('.badge').textContent() === '2', 'здоровье: найдены слабые');
+await shot(page, 'v4-health');
+await page.getByRole('link', { name: 'Генератор' }).click();
+await page.locator('.v-gen-out').waitFor();
+await page.locator('.v-gen').getByRole('button', { name: 'Фраза' }).click();
+ok((await page.locator('.v-gen-out').textContent()).split('-').length === 4, 'генератор фраз');
+await shot(page, 'v5-generator');
+
+// импорт CSV
+await page.getByRole('link', { name: 'Все' }).click();
+await page.getByRole('button', { name: 'Настройки хранилища' }).click();
+await page.getByRole('menuitem', { name: 'Импорт' }).click();
+await page.locator('.sheet input[type=file]').setInputFiles({ name: 'chrome.csv', mimeType: 'text/csv', buffer: Buffer.from('name,url,username,password,note\nGitLab,https://gitlab.com,brocker,Zx9!mq2LwPa7,\nPočta,,u,p1,\n"Сервер, prod",https://1.2.3.4,root,"s""ecret",заметка\nGitLab,https://gitlab.com,brocker,Zx9!mq2LwPa7,\n') });
+await page.getByText('Найдено записей: 4').waitFor();
+await page.getByRole('button', { name: 'Импортировать 4' }).click();
+await page.getByText(/Импортировано: 4/).waitFor();
+ok(await page.locator('.v-row').count() === 8, 'импорт CSV');
+
+// корзина
+await page.locator('.v-row', { hasText: 'Форум' }).click();
+await page.locator('.v-detail').getByRole('button', { name: 'Ещё' }).click();
+await page.getByRole('menuitem', { name: 'В корзину' }).click();
+await page.getByText(/Перенесено в корзину/).waitFor();
+await page.getByRole('link', { name: /Корзина/ }).click();
+await page.getByRole('button', { name: 'Вернуть' }).click();
+await page.getByText('Корзина пуста').waitFor();
+ok(true, 'корзина: удаление и восстановление');
+
+// блокировка
+await page.goto(URL + '/#/m/vault');
+await page.locator('.v-row').first().waitFor();
+await page.locator('.hero').getByRole('button', { name: 'Заблокировать' }).click();
+await page.getByText('Хранилище заблокировано').first().waitFor();
+await page.getByPlaceholder('мастер-пароль').fill('не тот пароль');
+await page.getByRole('button', { name: 'Открыть' }).click();
+await page.getByText('Мастер-пароль не подходит').waitFor();
+await shot(page, 'v6-locked');
+await page.getByPlaceholder('мастер-пароль').fill(MASTER);
+await page.getByRole('button', { name: 'Открыть' }).click();
+await page.locator('.v-row').first().waitFor();
+ok(await page.locator('.v-row').count() === 8, 'разблокировка мастер-паролем');
+
+// файлы
+function png(w, hgt) {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (~c) >>> 0; };
+  const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(hgt, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < hgt; y++) { const r = [0]; for (let x = 0; x < w; x++) r.push(30 + (x * 200) / w, 60 + (y * 120) / hgt, 230); rows.push(Buffer.from(r)); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+await page.goto(URL + '/#/m/files');
+await page.getByText('Здесь пока пусто').waitFor();
+await page.locator('.hero').getByRole('button', { name: 'Папка' }).click();
+await page.getByPlaceholder('Новая папка').fill('Фото');
+await page.locator('.sheet').getByRole('button', { name: 'Создать' }).click();
+await page.locator('.f-row', { hasText: 'Фото' }).waitFor();
+let fc = page.waitForEvent('filechooser');
+await page.locator('.hero').getByRole('button', { name: 'Загрузить' }).click();
+await page.getByRole('menuitem', { name: 'Файлы' }).click();
+await (await fc).setFiles([
+  { name: 'закат.png', mimeType: 'image/png', buffer: png(320, 200) },
+  { name: 'горы.png', mimeType: 'image/png', buffer: png(200, 300) },
+  { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Первая строка\nвторая\n') },
+  { name: 'backup.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(2 * 1024 * 1024, 7) },
+]);
+await page.getByText('Загрузка завершена').waitFor();
+await page.locator('.f-row', { hasText: 'backup.bin' }).waitFor();
+ok(await page.locator('.f-row:not(.f-head)').count() === 5, 'загрузка нескольких файлов с прогрессом');
+await page.evaluate(() => {
+  const dt = new DataTransfer();
+  dt.items.add(new File(['перетащили'], 'dropped.md', { type: 'text/markdown' }));
+  for (const t of ['dragenter', 'dragover', 'drop']) window.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true }));
+});
+await page.locator('.f-row', { hasText: 'dropped.md' }).waitFor();
+ok(true, 'загрузка перетаскиванием');
+await page.locator('.f-up').getByRole('button', { name: 'Закрыть' }).click();
+await shot(page, 'f1-list');
+
+await page.locator('.f-row', { hasText: 'notes.txt' }).click();
+await page.locator('.f-code').getByText('Первая строка').waitFor();
+await page.locator('.sheet').getByRole('button', { name: 'Править' }).click();
+const ed = page.locator('.f-editor');
+await ed.click();
+await page.keyboard.press('Control+End');
+await page.keyboard.type('третья — из браузера');
+await page.keyboard.press('Control+S');
+await page.getByText('Сохранено').first().waitFor();
+await page.locator('.f-edit-sheet').getByRole('button', { name: 'Сохранить' }).click();
+await page.locator('.f-edit-sheet').waitFor({ state: 'detached' });
+const txt = await (await page.request.get(URL + '/api/files/raw?path=' + encodeURIComponent('/notes.txt'))).text();
+ok(txt.endsWith('третья — из браузера'), 'правка текстового файла');
+
+await page.locator('.f-row', { hasText: 'закат.png' }).click();
+await page.locator('.f-pv-img').waitFor();
+ok(await page.locator('.f-pv-img').evaluate((i) => i.complete && i.naturalWidth === 320), 'превью картинки');
+await page.keyboard.press('ArrowRight');
+await page.waitForTimeout(200);
+await shot(page, 'f2-preview');
+await page.keyboard.press('Escape');
+
+await page.locator('.f-row', { hasText: 'закат.png' }).locator('.f-cb').check();
+await page.locator('.f-row', { hasText: 'горы.png' }).locator('.f-cb').check();
+ok((await page.locator('.f-selbar-in b').textContent()).startsWith('2'), 'выделение двух файлов');
+const dlp = page.waitForEvent('download');
+await page.locator('.f-selbar-in').getByRole('button', { name: 'ZIP' }).click();
+ok((await (await dlp).suggestedFilename()).endsWith('.zip'), 'скачивание выбранного ZIP-ом');
+await page.locator('.f-selbar-in').getByRole('button', { name: 'Переместить' }).click();
+await page.locator('.f-pick-row', { hasText: 'Фото' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Переместить сюда' }).click();
+await page.getByText('Перемещено').waitFor();
+ok(await page.locator('.f-row', { hasText: 'закат.png' }).count() === 0, 'перемещение в папку');
+await page.locator('.f-row', { hasText: 'Фото' }).click();
+await page.locator('.f-row', { hasText: 'закат.png' }).waitFor();
+await page.getByRole('button', { name: 'Вид' }).click();
+await page.locator('.f-tile img').first().waitFor();
+await page.waitForTimeout(300);
+await shot(page, 'f3-grid');
+await page.getByRole('button', { name: 'Вид' }).click();
+
+await page.locator('.f-crumbs a', { hasText: 'Хранилище' }).click();
+await page.locator('.f-row', { hasText: 'backup.bin' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'Ссылка для скачивания' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Создать ссылку' }).click();
+const shareUrl = (await page.locator('.f-url').textContent()).trim();
+await shot(page, 'f4-share');
+const shr = await fetch(shareUrl);
+ok(shr.status === 200 && (await shr.arrayBuffer()).byteLength === 2 * 1024 * 1024, 'файл скачивается по публичной ссылке без входа');
+await page.keyboard.press('Escape');
+
+await page.locator('.f-search').fill('гор');
+await page.locator('.f-row', { hasText: 'горы.png' }).waitFor();
+ok(await page.locator('.f-row:not(.f-head)').count() === 1, 'поиск по подпапкам');
+await page.locator('.f-search').fill('');
+await page.locator('.f-row', { hasText: 'notes.txt' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'В корзину' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'В корзину' }).click();
+await page.getByText('Перенесено в корзину').waitFor();
+await page.getByRole('link', { name: 'Корзина' }).click();
+await page.getByRole('button', { name: 'Вернуть' }).click();
+await page.getByText('Корзина пуста').waitFor();
+ok(true, 'файловая корзина: удаление и восстановление');
+
+// SFTP: пароль из хранилища, отпечаток ключа сервера, правка на сервере, копирование между серверами
+const REMOTE = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-e2e-remote-'));
+fs.mkdirSync(path.join(REMOTE, 'www'));
+fs.writeFileSync(path.join(REMOTE, 'www/index.html'), '<h1>Привет</h1>\n');
+fs.writeFileSync(path.join(REMOTE, 'www/robots.txt'), 'User-agent: *\n');
+fs.writeFileSync(path.join(REMOTE, 'deploy.sh'), '#!/bin/sh\necho deploy\n');
+fs.writeFileSync(path.join(REMOTE, 'backup-2026-12.tar.gz'), Buffer.alloc(300000, 7));
+const sftpSrv = await startSftp({ root: REMOTE, port: 8796, password: 'remote-pass', hostKey: makeKeys().host.private });
+await page.goto(URL + '/#/m/vault');
+await page.locator('.v-row').first().waitFor();
+await addLogin('VPS Хельсинки', 'tester', 'remote-pass');
+await page.goto(URL + '/#/m/files');
+await page.getByRole('button', { name: 'Подключить сервер по SFTP' }).click();
+const hs = page.locator('.sheet', { hasText: 'Новый сервер' });
+await hs.locator('select').selectOption({ label: 'VPS Хельсинки — логин и пароль' });
+await hs.getByPlaceholder('1.2.3.4 или example.com').fill('127.0.0.1');
+await hs.getByPlaceholder('22').fill('8796');
+ok((await hs.getByPlaceholder('root').inputValue()) === 'tester', 'логин подставился из записи хранилища');
+await shot(page, 'f7-sftp-add');
+await hs.getByRole('button', { name: 'Добавить' }).click();
+const ts = page.locator('.sheet', { hasText: 'Первое подключение' });
+await ts.waitFor();
+ok((await ts.locator('.f-fp b').textContent()) === sftpSrv.fingerprint, 'показан отпечаток ключа сервера');
+await shot(page, 'f8-sftp-trust');
+await ts.getByRole('button', { name: 'Совпадает, подключиться' }).click();
+await page.locator('.f-row', { hasText: 'deploy.sh' }).waitFor();
+ok(await page.locator('.f-srcs .chip.on .f-dot.on').count() === 1, 'подключено паролем из хранилища, сервер отмечен');
+await shot(page, 'f9-sftp-list');
+await page.locator('.f-row', { hasText: 'www' }).click();
+await page.locator('.f-row', { hasText: 'index.html' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'Редактировать' }).click();
+await page.locator('.f-editor').fill('<h1>Привет из Workspace</h1>\n');
+await page.keyboard.press('Control+s');
+const remoteHtml = () => { try { return fs.readFileSync(path.join(REMOTE, 'www/index.html'), 'utf8'); } catch { return ''; } };
+for (let i = 0; i < 50 && !remoteHtml().includes('из Workspace'); i++) await page.waitForTimeout(100);
+ok(remoteHtml().includes('из Workspace'), 'правка файла прямо на сервере');
+await page.keyboard.press('Escape');
+await page.goto(URL + '/#/m/files');
+await page.locator('.f-row', { hasText: 'notes.txt' }).locator('.f-cb').check();
+await page.locator('.f-selbar-in').getByRole('button', { name: 'Копировать' }).click();
+const ms = page.locator('.sheet', { hasText: 'Копировать' });
+await ms.locator('.f-srcs .chip', { hasText: 'VPS Хельсинки' }).click();
+await ms.locator('.f-pick-row', { hasText: 'www' }).click();
+await ms.locator('.f-crumbs a', { hasText: 'www' }).waitFor();
+await shot(page, 'f10-sftp-copy');
+await ms.getByRole('button', { name: 'Копировать сюда' }).click();
+await page.getByText(/Скопировано на «VPS Хельсинки»/).waitFor();
+ok(fs.readFileSync(path.join(REMOTE, 'www/notes.txt'), 'utf8').length > 0, 'копирование с этого сервера на SFTP');
+await page.locator('.f-srcs .chip', { hasText: 'VPS Хельсинки' }).click();
+await page.locator('.f-row', { hasText: 'backup-2026-12.tar.gz' }).getByRole('button', { name: 'Действия' }).click();
+await page.getByRole('menuitem', { name: 'Удалить' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Удалить насовсем' }).click();
+await page.getByText('Удалено').first().waitFor();
+ok(!fs.existsSync(path.join(REMOTE, 'backup-2026-12.tar.gz')), 'удаление на SFTP с предупреждением «насовсем»');
+
+// терминал: тот же сервер, пароль из хранилища, переживает перезагрузку страницы
+const termText = () => page.evaluate(() => [...document.querySelectorAll('.t-box:not([hidden]) .t-rows:not([hidden]) .t-row')].map((d) => d.textContent.replace(/\s+$/, '')).join('\n'));
+const waitTerm = async (re, ms = 8000) => { for (let i = 0; i < ms / 100; i++) { if (re.test(await termText())) return true; await page.waitForTimeout(100); } throw new Error('терминал: не дождался ' + re + '\n' + (await termText()).slice(-500)); };
+await page.goto(URL + '/#/m/terminal');
+await page.locator('.t-host', { hasText: 'VPS Хельсинки' }).click();
+await waitTerm(/Добро пожаловать/);
+ok(true, 'терминал открылся с паролем из хранилища');
+await page.keyboard.type('whoami');
+await page.keyboard.press('Enter');
+await waitTerm(/^tester$/m);
+ok(true, 'ввод с клавиатуры и вывод');
+await page.keyboard.type('colors');
+await page.keyboard.press('Enter');
+await waitTerm(/оранжевый/);
+ok(await page.locator('.t-box:not([hidden]) .t-row span[style*="var(--t1)"]').count() > 0, 'цвета ANSI в терминале');
+ok((await page.locator('.t-tab.on').textContent()).includes('tester@test'), 'заголовок вкладки из OSC');
+await page.waitForTimeout(200);
+await shot(page, 't1-terminal');
+await page.reload();
+await page.locator('.t-tab').first().waitFor();
+await waitTerm(/оранжевый/);
+await page.locator('.t-tab .t-st.live').waitFor();
+ok(true, 'после перезагрузки страницы сессия и экран на месте');
+await page.locator('.t-tools').getByRole('button', { name: 'Сохранённые команды' }).click();
+await page.getByRole('menuitem', { name: 'Настроить команды…' }).click();
+await page.locator('.sheet').getByRole('button', { name: 'Сохранить' }).click();
+await page.locator('.sheet').waitFor({ state: 'detached' });
+await page.locator('.t-tools').getByRole('button', { name: 'Сохранённые команды' }).click();
+await page.getByRole('menuitem', { name: 'Место на диске' }).click();
+await waitTerm(/df -h \/: команда не найдена/);
+ok(true, 'сохранённая команда выполняется в один клик');
+
 // выход и вход заново
 await page.locator('.side-foot .icon-btn').click();
 await page.getByRole('menuitem', { name: 'Выйти' }).click();
@@ -151,6 +470,9 @@ ok(true, 'неверный код отклонён');
 await page.locator('input.code').fill(await totp(secret));
 await page.locator('.metric').first().waitFor();
 ok(true, 'вход с паролем и 2FA');
+await page.goto(URL + '/#/m/vault');
+await page.getByText('Хранилище заблокировано').first().waitFor();
+ok(true, 'после выхода хранилище снова заблокировано');
 
 // телефон
 const phone = await browser.newContext({ ...devices['iPhone 13'], storageState: await ctx.storageState() });
@@ -184,6 +506,52 @@ ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 
 await pp.goto(URL + '/#/m/monitor/rules');
 await pp.getByText('Тихие часы').waitFor();
 await shot(pp, 'm8-phone-rules');
+await pp.goto(URL + '/#/m/vault');
+await pp.getByPlaceholder('мастер-пароль').fill(MASTER);
+await pp.getByRole('button', { name: 'Открыть' }).click();
+await pp.locator('.v-row').first().waitFor();
+await pp.waitForTimeout(300);
+await shot(pp, 'v7-phone-list');
+ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'телефон: пароли без горизонтальной прокрутки');
+await pp.locator('.v-row', { hasText: 'GitHub' }).click();
+await pp.locator('.sheet .v-otp').waitFor();
+await pp.waitForTimeout(400);
+await shot(pp, 'v8-phone-item');
+await pp.goto(URL + '/#/m/vault/health');
+await pp.locator('.v-score-n').waitFor();
+await shot(pp, 'v9-phone-health');
+await pp.goto(URL + '/#/m/files');
+await pp.locator('.f-row', { hasText: 'notes.txt' }).waitFor();
+await pp.waitForTimeout(300);
+await shot(pp, 'f5-phone-files');
+ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'телефон: файлы без горизонтальной прокрутки');
+await pp.goto(URL + '/#/m/files/browse?path=' + encodeURIComponent('/Фото'));
+await pp.locator('.f-row', { hasText: 'закат.png' }).click();
+await pp.locator('.f-pv-img').waitFor();
+await pp.waitForTimeout(400);
+await shot(pp, 'f6-phone-preview');
+await pp.goto(URL + '/#/m/files');
+await pp.locator('.f-srcs .chip', { hasText: 'VPS Хельсинки' }).click();
+await pp.locator('.f-row', { hasText: 'deploy.sh' }).waitFor();
+await pp.waitForTimeout(300);
+await shot(pp, 'f11-phone-sftp');
+ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'телефон: SFTP без горизонтальной прокрутки');
+await pp.goto(URL + '/#/m/terminal');
+await pp.locator('.t-host', { hasText: 'VPS Хельсинки' }).click();
+await pp.locator('.t-key', { hasText: 'Ctrl' }).waitFor();
+for (let i = 0; i < 80 && !(await pp.locator('.t-row', { hasText: 'Добро пожаловать' }).count()); i++) await pp.waitForTimeout(100);
+await pp.locator('.t-box textarea').focus();
+await pp.keyboard.type('echo привет с телефона');
+await pp.keyboard.press('Enter');
+await pp.locator('.t-row', { hasText: /^привет с телефона/ }).waitFor();
+await pp.locator('.t-key', { hasText: 'Ctrl' }).click();
+ok(await pp.locator('.t-key.on', { hasText: 'Ctrl' }).count() === 1, 'телефон: Ctrl залипает');
+await pp.keyboard.type('c');
+await pp.locator('.t-row', { hasText: '^C' }).waitFor();
+ok(await pp.locator('.t-key.on').count() === 0, 'телефон: Ctrl+C из панели');
+await pp.waitForTimeout(300);
+await shot(pp, 't2-phone-terminal');
+ok(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'телефон: терминал без горизонтальной прокрутки');
 const pl = await phone.newPage();
 await phone.clearCookies();
 await pl.goto(URL + '/#/');
@@ -192,4 +560,6 @@ await shot(pl, '12-phone-login');
 
 ok(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
 await browser.close();
+sftpSrv.close();
+fs.rmSync(REMOTE, { recursive: true, force: true });
 console.log('ВСЁ ПРОШЛО');

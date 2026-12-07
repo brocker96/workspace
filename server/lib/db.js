@@ -78,6 +78,27 @@ const MIGRATIONS = [
    );
    CREATE INDEX alerts_ts ON alerts(ts);
    CREATE INDEX alerts_open ON alerts(key, resolved);`,
+  // #2 — этап 3: хранилище паролей. Сервер хранит только шифротекст.
+  `CREATE TABLE vault_items (
+     id TEXT PRIMARY KEY,
+     data TEXT NOT NULL,               -- {"iv","ct"} — AES-GCM, ключ знает только браузер
+     rev INTEGER NOT NULL DEFAULT 1,
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL,
+     deleted INTEGER                   -- NULL — не в корзине
+   );`,
+  // #3 — этап 4: файлы — корзина и ссылки для скачивания
+  `CREATE TABLE file_trash (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, orig TEXT NOT NULL, dir INTEGER NOT NULL, size INTEGER, ts INTEGER NOT NULL
+   );
+   CREATE TABLE file_shares (
+     token TEXT PRIMARY KEY, path TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER, max INTEGER, count INTEGER NOT NULL DEFAULT 0, last INTEGER
+   );`,
+  // #4 — этап 4: SFTP-серверы (без паролей и ключей: их присылает браузер из хранилища при подключении)
+  `CREATE TABLE sftp_hosts (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, user TEXT NOT NULL,
+     root TEXT NOT NULL DEFAULT '', vault TEXT, hostkey TEXT, created INTEGER NOT NULL, used INTEGER
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

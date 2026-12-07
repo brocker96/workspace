@@ -93,11 +93,13 @@
     mem.legend.append(...leg([['#22d3ee', 'RAM'], ['#f472b6', 'swap']]));
     net.legend.append(...leg([['#60a5fa', 'вход'], ['#34d399', 'выход']]));
 
+    let liveMode = false;
     async function load() {
       let o;
       try { o = await api.get('monitor/overview?range=' + range); } catch (e) { W.toast(e.message, 'bad'); return; }
       let s = o.series;
-      if (s.length < 5) {
+      liveMode = s.length < 5;
+      if (liveMode) {
         // свежая установка: истории ещё нет — показываем живые 5-секундные замеры за 15 минут
         const live = await api.get('system');
         s = live.history.map((x) => [x[0], x[1], x[1], x[2], 0, live.load[0], live.disk && live.disk.used, live.disk && live.disk.total, x[3], x[4]]);
@@ -167,6 +169,7 @@
     }
     load(); procs();
     every(60000, load);
+    every(5000, () => { if (liveMode) load(); }); // пока истории нет — живые замеры раз в 5 с
     every(5000, procs);
   }
 

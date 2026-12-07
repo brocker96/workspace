@@ -86,6 +86,8 @@ install -d -m 0750 -o workspace -g workspace "$DATA_DIR"
 install -d -m 0750 -o root -g workspace "$CONF_DIR"
 install -d -m 0755 "$APP_DIR"
 rsync -a --delete --exclude .git --exclude node_modules --exclude data --exclude 'data-*' --exclude config.env "$SRC_DIR"/ "$APP_DIR"/
+# одна зависимость — ssh2 (SFTP), чистый JS: без нативной сборки и без скриптов установки
+(cd "$APP_DIR" && npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null)
 chown -R root:root "$APP_DIR"
 ok "код в $APP_DIR, данные в $DATA_DIR"
 

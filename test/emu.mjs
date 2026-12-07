@@ -1,0 +1,103 @@
+// Тест эмулятора терминала в браузере (Playwright): разбор последовательностей и экран.
+// Запуск: node test/emu.mjs
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exit(1); } console.log('ok -', m); };
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await page.setContent('<!doctype html><html><body style="margin:0"><div id="t" style="position:relative;width:700px;height:400px"></div></body></html>');
+await page.addStyleTag({ path: path.join(ROOT, 'web/css/app.css') });
+await page.addScriptTag({ path: path.join(ROOT, 'web/js/core.js') });
+await page.addScriptTag({ path: path.join(ROOT, 'web/js/term-emu.js') });
+await page.evaluate(() => {
+  window.out = [];
+  window.t = new W.TermEmu(document.getElementById('t'), { onData: (s) => window.out.push(s), onTitle: (s) => { window.title = s; } });
+  window.t.resize(20, 6);
+});
+// пишем и ждём кадр отрисовки
+const run = (s) => page.evaluate(async (x) => { t.write(x); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return t.text(); }, s);
+const reset = () => page.evaluate(() => { t.fullReset(); t.resize(20, 6); window.out = []; });
+const lines = async (s) => (await run(s)).split('\n');
+
+let L = await lines('привет\r\nмир');
+ok(L[0] === 'привет' && L[1] === 'мир', 'текст и CR LF, кириллица');
+await reset();
+L = await lines('abc\x1b[2;5Hx\x1b[1;2Hy');
+ok(L[0] === 'ayc' && L[1] === '    x', 'CUP: позиционирование курсора');
+await reset();
+L = await lines('1234567890ABCDEFGHIJKL');
+ok(L[0] === '1234567890ABCDEFGHIJ' && L[1] === 'KL', 'автоперенос по ширине');
+await reset();
+L = await lines('hello world\x1b[1;6H\x1b[K');
+ok(L[0] === 'hello', 'EL: стирание до конца строки');
+L = await lines('\x1b[1;3H\x1b[1K');
+ok(L[0] === '   lo', 'EL 1: стирание до курсора');
+await reset();
+await run('a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh');
+L = (await page.evaluate(() => t.text(true))).split('\n');
+ok(L.includes('a') && L.includes('h') && (await lines('')).join('|') === 'c|d|e|f|g|h', 'прокрутка: старые строки уходят в историю');
+await reset();
+L = await lines('1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[2;4r\x1b[4;1H\n\x1b[r');
+ok(L.join('|') === '1|3|4||5|6', 'область прокрутки (DECSTBM)');
+await reset();
+L = await lines('обычный\x1b[?1049h\x1b[2J\x1b[Hполноэкранный');
+ok(L[0] === 'полноэкранный', 'альтернативный экран включён');
+L = await lines('\x1b[?1049l');
+ok(L[0] === 'обычный', 'после выхода из vim/htop старый экран на месте');
+await reset();
+L = await lines('abcdef\x1b[1;3H\x1b[2P');
+ok(L[0] === 'abef', 'DCH: удаление символов');
+L = await lines('\x1b[1;2H\x1b[3@');
+ok(L[0] === 'a   bef', 'ICH: вставка пробелов');
+await reset();
+L = await lines('1\r\n2\r\n3\x1b[2;1H\x1b[L');
+ok(L.join('|').startsWith('1||2|3'), 'IL: вставка строки');
+L = await lines('\x1b[1;1H\x1b[2M');
+ok(L.join('|').startsWith('2|3'), 'DL: удаление строк');
+await reset();
+L = await lines('中文x');
+const cells = await page.evaluate(() => t.lines[0].c.slice(0, 5));
+ok(L[0] === '中文x' && cells[1] === '\0' && cells[4] === 'x', 'широкие символы занимают 2 клетки');
+await reset();
+L = await lines('\x1b(0lqqk\x1b(B ok');
+ok(L[0] === '┌──┐ ok', 'рамки DEC (mc, dialog)');
+await reset();
+await run('\x1b[6n\x1b[c');
+ok((await page.evaluate(() => window.out)).join('') === '\x1b[1;1R\x1b[?62;22c', 'ответы на DSR и DA');
+await run('\x1b]0;root@vps: ~\x07');
+ok((await page.evaluate(() => window.title)) === 'root@vps: ~', 'заголовок из OSC 0');
+await reset();
+await run('\x1b[1;31mкрасный\x1b[0m \x1b[38;5;208mx\x1b[48;2;10;20;30my');
+const html = await page.evaluate(() => t.buf.divs[0].innerHTML);
+ok(/font-weight:700/.test(html) && /var\(--t1\)/.test(html) && /rgb\(255,135,0\)/.test(html) && /#0a141e/.test(html), 'цвета: 16, 256, truecolor, жирный');
+await reset();
+await run('x\x1b[?2004h');
+await page.evaluate(() => t.paste('a\nb'));
+ok((await page.evaluate(() => window.out)).pop() === '\x1b[200~a\rb\x1b[201~', 'bracketed paste');
+await page.evaluate(() => { window.out = []; t.write('\x1b[?1h'); });
+ok(await page.evaluate(() => t.key({ key: 'ArrowUp' }) === '\x1bOA' && t.key({ key: 'ArrowUp', ctrlKey: true }) === '\x1b[1;5A' && t.key({ key: 'c', ctrlKey: true }) === '\x03' && t.key({ key: 'Tab', shiftKey: true }) === '\x1b[Z'), 'клавиши: стрелки в режиме приложения, Ctrl+стрелка, Ctrl+C, Shift+Tab');
+await page.evaluate(() => { t.setMods({ ctrl: true }); t.typed('c'); });
+ok((await page.evaluate(() => window.out)).pop() === '\x03' && !(await page.evaluate(() => t.mods.ctrl)), '«залипший» Ctrl с телефонной панели');
+await reset();
+await run('<b>&amp;</b>');
+ok((await page.evaluate(() => t.buf.divs[0].textContent)).startsWith('<b>&amp;</b>') && !(await page.evaluate(() => !!t.buf.divs[0].querySelector('b'))), 'HTML из вывода не исполняется — экранируется');
+// производительность: 20 000 строк
+const ms = await page.evaluate(async () => {
+  t.fullReset(); t.resize(100, 30);
+  let s = ''; for (let i = 1; i <= 20000; i++) s += '\x1b[32mстрока\x1b[0m ' + i + ' ' + 'x'.repeat(40) + '\r\n';
+  const t0 = performance.now(); t.write(s); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return performance.now() - t0;
+});
+const hist = await page.evaluate(() => t.rowsEl.children.length);
+ok(ms < 3000 && hist <= 5000 + 30, '20 000 строк за ' + Math.round(ms) + ' мс, история ограничена (' + hist + ' строк)');
+ok(errors.length === 0, 'без ошибок JS ' + errors.join(' | '));
+await browser.close();
+console.log('ВСЁ ПРОШЛО');

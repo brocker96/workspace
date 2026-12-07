@@ -4,6 +4,8 @@ import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
 import { snapshot } from '../lib/system.js';
+import { disconnectAll } from '../lib/sftp.js';
+import { killAll as killTerminals } from '../lib/term.js';
 import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegram.js';
 
 const ISSUER = 'Workspace';
@@ -116,6 +118,8 @@ export function registerApi(r) {
 
   r.post('/api/logout', (ctx) => {
     A.dropSession(ctx.user.id);
+    disconnectAll(); // SFTP-подключения и терминалы живут, только пока ты внутри
+    killTerminals();
     ctx.setCookie(A.sessionCookie('', 0));
     return { ok: true };
   });
