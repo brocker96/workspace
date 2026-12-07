@@ -176,7 +176,7 @@ try {
   let r = await own.api('POST', 'guests', { username: 'friend', vpn: { max: 1, limit: 5 * GB } });
   const gid = r.guest.id;
   ok(r.guest.vpn.max === 1, 'гость заведён с VPN на одно устройство');
-  const token = new URL(r.link.replace('#/', '')).searchParams.get('token');
+  const token = r.link.split('/i/')[1];
   r = await g.api('POST', 'invite/start', { token, password: 'friend strong password' });
   await g.api('POST', 'invite/finish', { ticket: r.ticket, code: code(r.secret) });
   ok((await g.api('GET', 'state')).user.vpn === 1, 'гость вошёл, в профиле — VPN');

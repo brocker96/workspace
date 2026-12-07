@@ -48,8 +48,10 @@ try {
 
   // приглашение
   let r = await own.api('POST', 'guests', { username: 'friend', note: 'Вася', access: { [a.id]: ['console', 'power', 'files'] } });
-  ok(r.link && /#\/invite\?token=/.test(r.link) && r.guest.state === 'invited', 'гость заведён, ссылка-приглашение');
-  const token = new URL(r.link.replace('#/', '')).searchParams.get('token');
+  ok(r.link && /\/i\/[\w-]{20,}$/.test(r.link) && r.guest.state === 'invited', 'гость заведён, ссылка-приглашение (дверь /i/…)');
+  const token = r.link.split('/i/')[1];
+  const door = await fetch(r.link, { redirect: 'manual' });
+  ok(door.status === 302 && door.headers.get('location') === '/#/invite?token=' + token, 'дверь /i/… ведёт на страницу приглашения');
   const gid = r.guest.id;
   ok((await own.api('POST', 'guests', { username: 'friend' }))._status === 409, 'повторный логин — отказ');
   r = await g.api('POST', 'login', { username: 'friend', password: '' });

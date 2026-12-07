@@ -173,7 +173,7 @@ try {
 
   /* ---------- гость ---------- */
   const inv = await api('POST', 'guests', { username: 'friend' });
-  const token = new URL(inv.link.replace('#/invite', 'invite')).searchParams.get('token');
+  const token = inv.link.split('/i/')[1];
   const gs = await g.api('POST', 'invite/start', { token, password: 'friend strong password' });
   await g.api('POST', 'invite/finish', { ticket: gs.ticket, code: code(gs.secret) });
   for (const [m, p] of [['GET', 'notes'], ['GET', 'notes/' + a.id], ['POST', 'notes'], ['GET', 'notes/meta'], ['GET', 'notes/export'], ['GET', 'notes/files/' + up.name]])

@@ -24,6 +24,8 @@ import { registerTodo } from './routes/todo.js';
 import { startTodo } from './lib/todo.js';
 import { registerLearn } from './routes/learn.js';
 import { registerAi } from './routes/ai.js';
+import { registerGate } from './routes/gate.js';
+import { gate, upgradeOk, startGate } from './lib/gate.js';
 import { startLearn } from './lib/learn.js';
 import { startMail } from './lib/mail.js';
 import { startWebmail } from './lib/webmail.js';
@@ -43,12 +45,15 @@ registerNotes(r);
 registerTodo(r);
 registerLearn(r);
 registerAi(r);
+registerGate(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
+    // шлюз: без пропуска панель не видна (открыты только /hb/, /s/, /sub/ и двери /i/, /u/)
+    if (gate(req, res, p)) return;
     // heartbeat от cron-задач: GET/POST/HEAD /hb/<токен>, без входа и cookie
     if (p.startsWith('/hb/')) {
       const okHb = /^\/hb\/[\w-]{10,64}$/.test(p) && heartbeat(p.slice(4));
@@ -93,6 +98,7 @@ const server = http.createServer(async (req, res) => {
 // WebSocket терминала
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
+  if (!upgradeOk(req)) return socket.destroy();
   try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else if (req.url.startsWith('/api/servers/')) serversUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
 });
 
@@ -106,6 +112,7 @@ server.listen(config.port, config.host, () => {
   startNotes();
   startTodo(summaryHooks);
   startLearn(summaryHooks);
+  startGate();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {

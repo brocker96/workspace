@@ -196,7 +196,7 @@ try {
 
   // гость с ящиком friend@: только «Письма», без «Управления» и чужих ящиков
   const inv = await api('POST', 'guests', { username: 'drug' });
-  const token = new URL(inv.link.replace('#/invite', 'invite')).searchParams.get('token');
+  const token = inv.link.split('/i/')[1];
   let gc = '';
   const gapi = async (m, p, b) => { const x = await fetch(BASE + '/api/' + p, { method: m, headers: { 'x-ws': '1', 'content-type': 'application/json', cookie: gc }, body: b ? JSON.stringify(b) : undefined }); const sc = x.headers.get('set-cookie'); if (sc) gc = sc.split(';')[0]; return x.json().catch(() => ({})); };
   const gs = await gapi('POST', 'invite/start', { token, password: 'friend strong password' });

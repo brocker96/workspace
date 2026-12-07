@@ -263,7 +263,7 @@
       list.push({ group: 'Разделы', icon: 'server', label: 'Серверы', run: () => W.go('#/m/servers') });
       if (W.user.vpn) list.push({ group: 'Разделы', icon: 'vpn', label: 'VPN', run: () => W.go('#/m/vpn') });
       if (W.user.mail) list.push({ group: 'Разделы', icon: 'mail', label: 'Почта', run: () => W.go('#/m/mail') });
-      [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor']]
+      [['security', 'Сменить пароль', 'key'], ['access', 'Доступ: шлюз и пропуска WireGuard', 'shield'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor']]
         .forEach(([t, l, ic]) => list.push({ group: 'Аккаунт', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
       if (W.serversCommands) list.push(...W.serversCommands());
       list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });

@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — следит за списком пропусков WireGuard
+
+[Path]
+PathModified=/var/lib/workspace/wg.json
+Unit=workspace-wg.service
+
+[Install]
+WantedBy=paths.target

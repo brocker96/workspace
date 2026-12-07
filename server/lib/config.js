@@ -71,6 +71,13 @@ export const config = {
   // только для тестов: пустить через VPN к этим портам 127.0.0.1 (по умолчанию Xray закрывает адреса самого сервера)
   xrayAllowLocal: get('WS_XRAY_ALLOW_LOCAL', ''),
   vpnTickMs: +get('WS_VPN_TICK_MS', 60000),
+  // шлюз (доступ к панели только через пропуск): WS_GATE_OFF=true — аварийно выключить, если сам себя запер;
+  // WS_WG_SYNC — команда синхронизации WireGuard для тестов и разработки (на сервере это root-служба workspace-wg);
+  // WS_PANEL_TARGET — куда Xray отправляет VPN-ключи с доступом к панели (Caddy на этом же сервере)
+  gateOff: bool(get('WS_GATE_OFF', 'false')),
+  wgSync: get('WS_WG_SYNC', ''),
+  gateTickMs: +get('WS_GATE_TICK_MS', 60000),
+  panelTarget: get('WS_PANEL_TARGET', '127.0.0.1:443'),
   // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
   vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };

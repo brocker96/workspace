@@ -217,6 +217,19 @@ systemctl enable --quiet --now workspace-ports.path
 systemctl start workspace-ports.service || true
 ok "порты серверов: ufw открывает и закрывает их сам (только правила с пометкой workspace-srv)"
 
+# пропуск в панель (шлюз): root-служба поднимает WireGuard wsgate по списку пропусков из Workspace (wg.json);
+# пока пропусков нет и шлюз выключен, интерфейс не поднимается и порт закрыт
+step "Пропуск в панель (WireGuard)"
+apt-get install -y -qq wireguard-tools iptables >/dev/null
+for u in workspace-wg.service workspace-wg.path workspace-wg.timer; do
+  sed -e "s#/var/lib/workspace/#$DATA_DIR/#g" -e "s#/opt/workspace/#$APP_DIR/#g" "$APP_DIR/deploy/$u" > "/etc/systemd/system/$u"
+  chmod 0644 "/etc/systemd/system/$u"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now workspace-wg.path workspace-wg.timer
+systemctl start workspace-wg.service || true
+ok "wireguard-tools; пропуска и шлюз — в «Настройки → Доступ»"
+
 # VPN: Xray от отдельного пользователя wsxray; конфиг пишет Workspace в $DATA_DIR/xray (группа wsxray читает)
 if [ $VPN = 1 ]; then
   step "VPN (Xray)"

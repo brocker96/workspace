@@ -103,6 +103,18 @@ export function buildConfig(s, nodeId = 0, apiPort = config.xrayApiPort) {
   if (config.xrayAllowLocal) direct.settings.finalRules = [{ action: 'allow', network: 'tcp', ip: ['127.0.0.1'], port: config.xrayAllowLocal }];
   if (!Object.keys(direct.settings).length) delete direct.settings;
   const rules = [{ inboundTag: ['api'], outboundTag: 'api' }];
+  const outbounds = [direct, { tag: 'block', protocol: 'blackhole' }];
+  // ключи с доступом к панели (шлюз): их HTTPS к домену Workspace уходит прямо в Caddy на этом сервере —
+  // для шлюза такой запрос приходит с 127.0.0.1. Остальным ключам адреса сервера по-прежнему закрыты
+  const panel = nodeId === 0 && config.domain && s.enabled ? activeDevices(0).filter((d) => d.panel).map((d) => email(d.id)) : [];
+  if (panel.length) {
+    const [th, tp] = config.panelTarget.split(/:(?=\d+$)/);
+    outbounds.push({ tag: 'panel', protocol: 'freedom', settings: { redirect: config.panelTarget, finalRules: [{ action: 'allow', network: 'tcp', ip: [th], port: tp }] } });
+    rules.push({ user: panel, network: 'tcp', port: '443', domain: ['full:' + config.domain], outboundTag: 'panel' });
+    const g = getSetting('gate', {}) || {};
+    const ips = [...new Set([g.ip, g.ip6, publicIp()].filter(Boolean))];
+    if (ips.length) rules.push({ user: panel, network: 'tcp', port: '443', ip: ips, outboundTag: 'panel' });
+  }
   if (R.torrents) rules.push({ protocol: ['bittorrent'], outboundTag: 'block' });
   if (R.ads) rules.push({ domain: ['geosite:category-ads-all'], outboundTag: 'block' });
   return {
@@ -111,7 +123,7 @@ export function buildConfig(s, nodeId = 0, apiPort = config.xrayApiPort) {
     stats: {},
     policy: { levels: { 0: { statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true } } },
     inbounds,
-    outbounds: [direct, { tag: 'block', protocol: 'blackhole' }],
+    outbounds,
     routing: { rules },
   };
 }

@@ -47,7 +47,7 @@ try {
   await shot('g1-invite');
   await page.getByRole('button', { name: 'Создать ссылку' }).click();
   const link = await page.locator('.g-link code').textContent();
-  ok(/#\/invite\?token=/.test(link), 'ссылка-приглашение показана');
+  ok(/\/i\/[\w-]{20,}$/.test(link), 'ссылка-приглашение показана');
   await page.locator('.g-link').getByRole('button', { name: 'Скопировать' }).click();
   ok(await page.evaluate(() => navigator.clipboard.readText()) === link, 'ссылка копируется');
   await shot('g2-link');

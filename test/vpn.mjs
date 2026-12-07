@@ -145,7 +145,7 @@ try {
 
   // гость не видит VPN
   const g = await api('POST', 'guests', { username: 'vasya' });
-  const tok = g.link.split('token=')[1];
+  const tok = g.link.split('/i/')[1];
   let gck = '';
   const gs = await fetch(BASE + '/api/invite/start', { method: 'POST', headers: { 'x-ws': '1', 'content-type': 'application/json' }, body: JSON.stringify({ token: tok, password: 'vasya super password' }) }).then((r) => r.json());
   const gf = await fetch(BASE + '/api/invite/finish', { method: 'POST', headers: { 'x-ws': '1', 'content-type': 'application/json' }, body: JSON.stringify({ ticket: gs.ticket, code: hotp(gs.secret, Math.floor(Date.now() / 30000)) }) });

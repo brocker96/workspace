@@ -1,0 +1,10 @@
+[Unit]
+Description=Workspace — пропуск WireGuard в панель (интерфейс wsgate)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/workspace/deploy/wg-sync.py /var/lib/workspace/wg.json /var/lib/workspace/wg.status
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

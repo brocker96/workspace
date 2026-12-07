@@ -8,6 +8,7 @@ import * as A from '../lib/auth.js';
 import { accessJson, setAccess, isGuest } from '../lib/access.js';
 import { startSession } from './api.js';
 import * as V from '../lib/vpn.js';
+import * as G from '../lib/gate.js';
 
 const INVITE_DAYS = 3;
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -21,6 +22,7 @@ function view(u) {
     id: u.id, username: u.username, note: u.note, created: u.created, disabled: !!u.disabled,
     state: u.disabled ? 'disabled' : u.pass ? 'active' : u.invite && u.invite_exp > Date.now() ? 'invited' : 'expired',
     inviteExp: u.pass ? null : u.invite_exp, seen: sess.seen || null, sessions: sess.n, access: accessJson(u.id),
+    gate: !!u.gate_invite, passes: db.prepare('SELECT COUNT(*) n FROM gate_peers WHERE user_id = ?').get(u.id).n,
     vpn: { max: u.vpn_max || 0, limit: u.vpn_limit || 0, devices: db.prepare('SELECT COUNT(*) n FROM vpn_devices WHERE user_id = ?').get(u.id).n },
   };
 }
@@ -38,7 +40,7 @@ function newInvite(ctx, id) {
   // новое приглашение = сброс входа: пароль, 2FA и все сессии гостя
   db.prepare("UPDATE users SET invite = ?, invite_exp = ?, pass = '', totp_secret = NULL, totp_last = 0, recovery = '[]' WHERE id = ?").run(sha(token), exp, id);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
-  return { link: base(ctx) + '/#/invite?token=' + token, expires: exp };
+  return { link: base(ctx) + '/i/' + token, expires: exp };
 }
 const byInvite = (token) => {
   const u = token && db.prepare("SELECT * FROM users WHERE role = 'guest' AND invite = ?").get(sha(token));
@@ -58,6 +60,7 @@ export function registerGuests(r) {
       .run(name, String(ctx.body.note || '').trim().slice(0, 100), Date.now()).lastInsertRowid);
     if (ctx.body.access) setAccess(id, ctx.body.access);
     if (ctx.body.vpn) setVpn({ id }, ctx.body.vpn);
+    if (ctx.body.gate) db.prepare('UPDATE users SET gate_invite = 1 WHERE id = ?').run(id);
     const inv = newInvite(ctx, id);
     logEvent('guest-create', { ip: ctx.ip, ua: ctx.ua, detail: name });
     return { guest: view(guestById(id)), ...inv };
@@ -72,6 +75,7 @@ export function registerGuests(r) {
       logEvent(ctx.body.disabled ? 'guest-disable' : 'guest-enable', { ip: ctx.ip, ua: ctx.ua, detail: u.username });
     }
     if (ctx.body.access !== undefined) { setAccess(u.id, ctx.body.access); logEvent('guest-access', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.access).slice(0, 200) }); }
+    if (ctx.body.gate !== undefined) db.prepare('UPDATE users SET gate_invite = ? WHERE id = ?').run(ctx.body.gate ? 1 : 0, u.id);
     if (ctx.body.vpn !== undefined) { setVpn(u, ctx.body.vpn); logEvent('guest-vpn', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.vpn) }); }
     // выключили гостя или забрали VPN — его ключи уходят из Xray сразу, вернули — возвращаются
     if (ctx.body.disabled !== undefined || ctx.body.vpn !== undefined) await V.enforce();
@@ -126,6 +130,8 @@ export function registerGuests(r) {
     A.dropTicket(ctx.body.ticket);
     logEvent('guest-joined', { ip: ctx.ip, ua: ctx.ua, detail: u.username });
     startSession(ctx, db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
-    return { recovery: rec.codes };
+    // пропуск в панель: конфиг WireGuard показывается гостю один раз, здесь же
+    const pass = G.inviteGrant(u.id);
+    return { recovery: rec.codes, gate: G.active(), pass: pass && pass.config ? { config: pass.config, file: pass.file } : null, passError: pass && pass.error || null };
   }, { public: true });
 }

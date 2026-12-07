@@ -192,7 +192,7 @@
       const btn = h('button.btn.primary.lg.block', { type: 'submit' }, 'Подтвердить');
       const form = h('form.auth-form', { onsubmit: async (e) => {
         e.preventDefault(); err.textContent = ''; busy(btn, true);
-        try { const r = await api.post('invite/finish', { ticket: S.ticket, code: code.value }); step3(r.recovery); }
+        try { const r = await api.post('invite/finish', { ticket: S.ticket, code: code.value }); step3(r); }
         catch (e2) { err.textContent = e2.message; busy(btn, false); code.select(); }
       } },
         qrNode(S.uri),
@@ -203,10 +203,24 @@
       render(h('div.auth-head', h('h1', 'Двухфакторная защита'), h('p', 'Отсканируй QR в Google Authenticator, Aegis, 2FAS или Bitwarden и введи 6 цифр.')), form);
       code.focus();
     }
-    function step3(codes) {
+    function step3(r) {
       S.step = 3;
       localStorage.setItem('ws:lastUser', S.username);
-      render(...recoveryView(codes, () => { location.hash = '#/m/servers'; W.boot(); }, 'Я сохранил коды — к серверам'));
+      // шлюз включён: в панель дальше — только через пропуск WireGuard
+      const finish = () => {
+        if (!r.gate) { location.hash = '#/m/servers'; W.boot(); return; }
+        render(h('div.auth-head', W.logo(true, ''), h('h1', 'Почти готово'), h('p', r.pass ? 'Включи пропуск в приложении WireGuard и открой ' + location.host + ' ещё раз — войдёшь своим логином, паролем и кодом.' : 'Панель открывается только через пропуск. Попроси его у владельца — без него дальше не пустит.')),
+          h('a.btn.primary.lg.block', { href: '/' }, 'Открыть панель'));
+      };
+      const codes = () => render(...recoveryView(r.recovery, finish, r.gate ? 'Я сохранил коды' : 'Я сохранил коды — к серверам'));
+      if (!r.pass) return codes();
+      render(h('div.auth-head', W.logo(true, ''), h('h1', 'Твой пропуск'), h('p', 'Панель видна только через пропуск. Поставь WireGuard (App Store, Google Play, wireguard.com) и добавь его: на телефоне — «Сканировать QR», на компьютере — файлом.')),
+        h('div.auth-form',
+          h('div.gate-invite', qrNode(r.pass.config),
+            h('div.row', h('button.btn.grow', { type: 'button', onclick: () => W.download(r.pass.file || 'workspace-pass.conf', r.pass.config) }, icon('download'), 'Скачать .conf'),
+              h('button.btn.grow', { type: 'button', onclick: () => W.copy(r.pass.config, 'Пропуск скопирован') }, icon('copy'), 'Скопировать'))),
+          h('p.muted.small', 'Показываем один раз. Через пропуск идут только запросы к этому серверу — остальной интернет как обычно.'),
+          h('button.btn.primary.lg.block', { type: 'button', onclick: codes }, 'Добавил — дальше')));
     }
     if (!S.token) dead('В ссылке нет ключа приглашения.'); else step1();
     return { el: root, chrome: false };

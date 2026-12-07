@@ -186,7 +186,7 @@ try {
 
   /* ---------- гости ---------- */
   const inv = await api('POST', 'guests', { username: 'friend' });
-  const token = new URL(inv.link.replace('#/invite', 'invite')).searchParams.get('token');
+  const token = inv.link.split('/i/')[1];
   const gs = await g.api('POST', 'invite/start', { token, password: 'friend strong password' });
   await g.api('POST', 'invite/finish', { ticket: gs.ticket, code: code(gs.secret) });
   for (const [m, pth] of [['GET', 'learn'], ['GET', 'learn/queue'], ['POST', 'learn/import'], ['GET', 'learn/items/' + test.id], ['POST', 'learn/cards/' + first.id + '/review']])

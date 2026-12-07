@@ -9,6 +9,7 @@ import * as N from './notes.js';
 import * as T from './todo.js';
 import * as L from './learn.js';
 import * as AI from './ai.js';
+import * as G from './gate.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -17,7 +18,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['unlock', 'Открыть панель на 30 минут (шлюз)'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -182,6 +183,12 @@ async function command(chat, cmd, args = '') {
       const body = (r.text || (r.error ? '⚠️ ' + r.error : '…')).slice(0, 3800);
       const extra = r.confirm ? '\n\n⏳ <b>Нужно подтверждение</b>: ' + esc(r.confirm.map((c) => c.name).join(', ')) + ' — открой Workspace → ИИ.' : '';
       return send(chat, '🤖 ' + esc(body) + extra);
+    }
+    case 'unlock': {
+      if (!G.active()) return send(chat, '🔓 Шлюз выключен — панель и так открыта (вход по паролю и 2FA).');
+      // ссылку открывают с того устройства, которое надо пустить: сервер запомнит его IP на 30 минут
+      return send(chat, '🔑 <b>Аварийный вход</b>\nОткрой ссылку на устройстве, с которого хочешь зайти, — его IP пустят на 30 минут. Ссылка одноразовая и живёт 10 минут.\n\nВход всё равно по паролю и 2FA.',
+        { buttons: [[{ text: '🔓 Открыть панель', url: G.unlockLink() }]] });
     }
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');

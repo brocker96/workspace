@@ -365,6 +365,23 @@ const MIGRATIONS = [
    );
    CREATE INDEX ai_messages_chat ON ai_messages(chat_id, id);
    CREATE INDEX ai_chats_updated ON ai_chats(updated);`,
+  // 15 — доступ к панели: пропуска WireGuard (приватный ключ показывается один раз и не хранится),
+  // VPN-ключи с правом заходить в панель, гостю — выдать пропуск, когда он примет приглашение
+  `CREATE TABLE gate_peers (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     pubkey TEXT NOT NULL UNIQUE,
+     n INTEGER NOT NULL UNIQUE,              -- номер адреса: 10.77.0.n и fd77:7:7::n
+     disabled INTEGER NOT NULL DEFAULT 0,
+     handshake INTEGER NOT NULL DEFAULT 0,
+     endpoint TEXT NOT NULL DEFAULT '',
+     rx INTEGER NOT NULL DEFAULT 0,
+     tx INTEGER NOT NULL DEFAULT 0,
+     created INTEGER NOT NULL
+   );
+   ALTER TABLE vpn_devices ADD COLUMN panel INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN gate_invite INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');
