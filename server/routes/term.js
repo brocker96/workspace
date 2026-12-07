@@ -32,13 +32,18 @@ function sameOrigin(req) {
   return u.host === req.headers.host || (!!config.domain && u.host === config.domain);
 }
 
+/** общая проверка WebSocket: своя страница (Origin) и действующая сессия входа; null — уже отклонено */
+export function guardUpgrade(req, socket, head) {
+  if (!sameOrigin(req)) { rejectUpgrade(socket, 403, 'Forbidden'); return null; }
+  const user = sessionFromToken(parseCookies(req)[cookieName()]);
+  if (!user) { rejectUpgrade(socket, 401, 'Unauthorized'); return null; }
+  return acceptUpgrade(req, socket, head);
+}
+
 export function handleUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/api/term/ws') return rejectUpgrade(socket, 404, 'Not Found');
-  if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');
-  const user = sessionFromToken(parseCookies(req)[cookieName()]);
-  if (!user) return rejectUpgrade(socket, 401, 'Unauthorized');
-  const ws = acceptUpgrade(req, socket, head);
+  const ws = guardUpgrade(req, socket, head);
   if (!ws) return;
   const ip = clientIp(req), ua = req.headers['user-agent'] || '';
   const id = url.searchParams.get('id');

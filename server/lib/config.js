@@ -47,5 +47,9 @@ export const config = {
   telegramApi: get('TELEGRAM_API', 'https://api.telegram.org').replace(/\/+$/, ''),
   trustProxy: bool(get('WS_TRUST_PROXY', domain ? 'true' : 'false')),
   dev: bool(get('WS_DEV', 'false')),
+  // служба запуска кода (workspace-runner); пусто — раннер запускается дочерним процессом (разработка)
+  runnerSocket: get('WS_RUNNER_SOCKET', ''),
+  // языковой сервер Java (Eclipse JDT LS)
+  jdtlsDir: get('WS_JDTLS_DIR', '/opt/workspace-tools/jdtls'),
 };
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });

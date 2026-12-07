@@ -122,6 +122,7 @@
   async function logout() {
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
+    if (W.codeReset) W.codeReset();
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
     W.user = null; shell = null;
     location.hash = '#/';
@@ -132,6 +133,7 @@
     if (!W.user) return;
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
+    if (W.codeReset) W.codeReset();
     W.user = null; shell = null;
     W.toast('Сессия закончилась — войди снова', 'bad');
     render();
@@ -163,6 +165,7 @@
     list.push({ group: 'Мониторинг', icon: 'send', label: 'Отправить сводку в Telegram', run: () => api.post('monitor/summary/send').then(() => W.toast('Сводка отправлена', 'ok'), (e) => W.toast(e.message, 'bad')) });
     if (W.filesCommands) list.push(...W.filesCommands());
     if (W.termCommands) list.push(...W.termCommands());
+    if (W.codeCommands) list.push(...W.codeCommands());
     if (W.vaultCommands) list.push(...W.vaultCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });

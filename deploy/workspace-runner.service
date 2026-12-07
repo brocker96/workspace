@@ -1,0 +1,44 @@
+[Unit]
+Description=Workspace Runner — сборка и запуск кода, языковые серверы
+After=network-online.target
+Wants=network-online.target
+# Workspace подключается к сокету этой службы; сама служба от Workspace не зависит,
+# поэтому перезапуск Workspace не останавливает идущие сборки и программы.
+
+[Service]
+Type=simple
+User=wsrun
+Group=wsrun
+WorkingDirectory=/var/lib/workspace-runner
+Environment=HOME=/var/lib/workspace-runner
+Environment=MAVEN_OPTS=-Duser.home=/var/lib/workspace-runner
+# папка сокета: заходить в неё может только группа workspace (сервис Workspace)
+ExecStartPre=+/usr/bin/install -d -m 0750 -o wsrun -g workspace /run/workspace-runner
+ExecStart=/usr/bin/node /opt/workspace/server/runner.js --socket /run/workspace-runner/runner.sock --root /var/lib/workspace/files --home /var/lib/workspace-runner
+Restart=always
+RestartSec=3
+# при остановке службы — мягко гасим все задачи (Ctrl+C, через 15 с — принудительно)
+KillMode=mixed
+TimeoutStopSec=20
+
+# Ограничения: свои программы не съедят весь сервер
+MemoryMax=70%
+TasksMax=2000
+UMask=0007
+
+# Песочница: видит только папку файлов и свой дом, без доступа к базе и настройкам Workspace
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/workspace/files /var/lib/workspace-runner
+InaccessiblePaths=-/etc/workspace
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

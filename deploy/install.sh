@@ -10,6 +10,7 @@
 #   --domain NAME   домен (A-запись должна уже указывать на этот сервер)
 #   --firewall      включить ufw (откроются только SSH, 80 и 443)
 #   --no-caddy      не ставить Caddy (если HTTPS делаешь сам)
+#   --no-dev        без инструментов для кода: JDK 25, Maven, Python venv, языковой сервер Java (~450 МБ)
 set -Eeuo pipefail
 
 APP_DIR=/opt/workspace
@@ -22,13 +23,17 @@ NODE_MAJOR=24
 DOMAIN=""
 FIREWALL=0
 CADDY=1
+DEV=1
+RUN_HOME=/var/lib/workspace-runner
+TOOLS=/opt/workspace-tools
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:-}"; shift 2 ;;
     --domain=*) DOMAIN="${1#*=}"; shift ;;
     --firewall) FIREWALL=1; shift ;;
     --no-caddy) CADDY=0; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --no-dev) DEV=0; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
   esac
 done
@@ -53,7 +58,7 @@ if [ -z "$DOMAIN" ] && [ -t 0 ]; then read -rp "Домен для Workspace (н�
 step "Пакеты"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg rsync ufw debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+apt-get install -y -qq curl ca-certificates gnupg rsync ufw git debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 ok "базовые пакеты"
 
 step "Node.js $NODE_MAJOR"
@@ -101,6 +106,45 @@ else
 fi
 chown root:workspace "$CONF"; chmod 0640 "$CONF"
 PORT=$(grep -E '^WS_PORT=' "$CONF" | cut -d= -f2 || true); PORT=${PORT:-8787}
+
+step "Сборка и запуск кода"
+FILES_DIR=$(grep -E '^WS_FILES_DIR=' "$CONF" | cut -d= -f2- | tr -d '"'"'" || true); FILES_DIR=${FILES_DIR:-$DATA_DIR/files}
+if [ $DEV = 1 ]; then
+  apt-get install -y -qq acl openjdk-25-jdk-headless maven python3-venv python3-pip >/dev/null
+  # maven тянет Java 21 — по умолчанию оставляем 25 (нужна для Paper 26.x и Velocity 4)
+  J25=$(update-alternatives --list java 2>/dev/null | grep -m1 'java-25' || true)
+  [ -n "$J25" ] && update-alternatives --set java "$J25" >/dev/null && update-alternatives --set javac "${J25%/java}/javac" >/dev/null 2>&1 || true
+  ok "JDK $(java -version 2>&1 | awk -F'"' '/version/ {print $2; exit}'), Maven, Python venv"
+  # языковой сервер Java: подсказки, ошибки, переход к определению
+  JDTLS_FILE=$(curl -fsS https://download.eclipse.org/jdtls/snapshots/latest.txt 2>/dev/null || true)
+  if [ -n "$JDTLS_FILE" ] && [ "$(cat "$TOOLS/jdtls/.version" 2>/dev/null)" != "$JDTLS_FILE" ]; then
+    tmpd=$(mktemp -d)
+    if curl -fsSL "https://download.eclipse.org/jdtls/snapshots/$JDTLS_FILE" -o "$tmpd/j.tgz" && tar -xzf "$tmpd/j.tgz" -C "$tmpd" --exclude 'j.tgz' 2>/dev/null; then
+      rm -f "$tmpd/j.tgz"; echo "$JDTLS_FILE" > "$tmpd/.version"
+      install -d -m 0755 "$TOOLS"; rm -rf "$TOOLS/jdtls"; mv "$tmpd" "$TOOLS/jdtls"; chmod -R a+rX "$TOOLS/jdtls"
+      ok "языковой сервер Java: ${JDTLS_FILE%.tar.gz}"
+    else rm -rf "$tmpd"; ok "${c_dim}языковой сервер Java не скачался — подсказки Java будут недоступны, повтори install.sh позже${c_0}"; fi
+  elif [ -d "$TOOLS/jdtls" ]; then ok "языковой сервер Java уже свежий"; fi
+else
+  apt-get install -y -qq acl >/dev/null
+  ok "${c_dim}--no-dev: без JDK/Maven/jdtls (запускать можно то, что уже стоит на сервере)${c_0}"
+fi
+# отдельный пользователь: свои программы не видят базу, пароли и настройки Workspace
+id wsrun >/dev/null 2>&1 || useradd --system --home "$RUN_HOME" --shell /usr/sbin/nologin wsrun
+install -d -m 0750 -o wsrun -g wsrun "$RUN_HOME"
+install -d -m 0700 -o workspace -g workspace "$FILES_DIR"
+# общий доступ к папке файлов через ACL: оба пользователя читают и пишут файлы друг друга
+setfacl -m u:wsrun:--x "$DATA_DIR"
+[ "$(dirname "$FILES_DIR")" = "$DATA_DIR" ] || setfacl -m u:wsrun:--x "$(dirname "$FILES_DIR")" 2>/dev/null || true
+setfacl -R -m u:wsrun:rwX,u:workspace:rwX "$FILES_DIR"
+find "$FILES_DIR" -type d -exec setfacl -m d:u:wsrun:rwX,d:u:workspace:rwX,d:m::rwX {} +
+grep -qE '^WS_RUNNER_SOCKET=' "$CONF" || printf '\n# Служба запуска кода (workspace-runner.service)\nWS_RUNNER_SOCKET=/run/workspace-runner/runner.sock\n' >> "$CONF"
+sed -e "s#/var/lib/workspace/files#$FILES_DIR#g" "$APP_DIR/deploy/workspace-runner.service" > /etc/systemd/system/workspace-runner.service
+chmod 0644 /etc/systemd/system/workspace-runner.service
+systemctl daemon-reload
+systemctl enable --quiet workspace-runner
+systemctl restart workspace-runner
+ok "служба workspace-runner (пользователь wsrun, видит только $FILES_DIR)"
 
 step "Права для мониторинга"
 # журнал: группа systemd-journal выдаётся через SupplementaryGroups в юните

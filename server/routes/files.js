@@ -27,7 +27,7 @@ const LOCAL = {
   writeText: (p, text, mtime) => F.writeText(p, text, mtime),
   search: (p, q) => F.search(p, q),
 };
-const srcOf = (v) => (!v || v === 'local' ? LOCAL : S.source(String(v)));
+export const srcOf = (v) => (!v || v === 'local' ? LOCAL : S.source(String(v)));
 const src = (ctx) => srcOf(ctx.query.get('src') || (ctx.body && ctx.body.src));
 const q = (ctx, k) => ctx.query.get(k) || '/';
 const list = (v) => { if (!Array.isArray(v) || !v.length || v.length > 1000) fail(400, 'Нужен список путей'); return v.map(String); };

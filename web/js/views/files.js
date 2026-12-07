@@ -207,7 +207,9 @@
       W.menu(anchor, [
         it.dir ? { icon: 'folder', label: 'Открыть', onClick: () => open(it) } : { icon: 'eye', label: 'Открыть', onClick: () => open(it) },
         it.dir ? { icon: 'download', label: 'Скачать ZIP', onClick: () => dl(zipUrl([p])) } : { icon: 'download', label: 'Скачать', onClick: () => dl(rawUrl(p, true)) },
-        it.kind === 'text' ? { icon: 'edit', label: 'Редактировать', onClick: () => editText(p, load) } : null,
+        it.kind === 'text' ? { icon: 'code', label: 'Открыть в редакторе кода', onClick: () => W.go('#/m/code?file=' + enc(p) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')) } : null,
+        it.kind === 'text' ? { icon: 'edit', label: 'Быстрая правка', onClick: () => editText(p, load) } : null,
+        it.dir ? { icon: 'code', label: 'Открыть как проект в «Коде»', onClick: () => W.go('#/m/code?dir=' + enc(p) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')) } : null,
         remote ? null : { icon: 'link', label: 'Ссылка для скачивания', onClick: () => shareSheet(p) },
         '-',
         { icon: 'edit', label: 'Переименовать', onClick: () => renameSheet(p, load) },
@@ -406,6 +408,7 @@
       stage.replaceChildren(el);
       nav.replaceChildren(
         f.kind === 'text' ? h('button.btn.sm', { type: 'button', onclick: () => { s.close(); editText(f.path, onChange); } }, icon('edit'), h('span.hide-phone', 'Править')) : null,
+        f.kind === 'text' ? h('button.icon-btn', { type: 'button', 'aria-label': 'Открыть в редакторе кода', title: 'Открыть в редакторе кода', onclick: () => { s.close(); W.go('#/m/code?file=' + enc(f.path) + (SRC !== 'local' ? '&src=' + enc(SRC) : '')); } }, icon('code')) : null,
         SRC === 'local' ? h('button.icon-btn', { type: 'button', 'aria-label': 'Ссылка', title: 'Ссылка для скачивания', onclick: () => shareSheet(f.path) }, icon('link')) : null,
         h('button.icon-btn', { type: 'button', 'aria-label': 'Скачать', title: 'Скачать', onclick: () => dl(rawUrl(f.path, true)) }, icon('download')),
         h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть', title: 'Закрыть', onclick: () => s.close() }, icon('x')));
