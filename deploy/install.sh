@@ -53,7 +53,7 @@ if [ -z "$DOMAIN" ] && [ -t 0 ]; then read -rp "Домен для Workspace (н�
 step "Пакеты"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg rsync ufw debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+apt-get install -y -qq curl ca-certificates gnupg rsync ufw git debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 ok "базовые пакеты"
 
 step "Node.js $NODE_MAJOR"

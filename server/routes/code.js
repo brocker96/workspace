@@ -1,0 +1,131 @@
+// Редактор кода: проекты (папка на этом сервере или на SFTP), список файлов для быстрого открытия,
+// поиск по содержимому и Git (только для проектов на этом сервере). Чтение и запись файлов — через /api/files/text.
+import path from 'node:path';
+import * as G from '../lib/git.js';
+import { fail } from '../lib/http.js';
+import { getSetting, setSetting, logEvent } from '../lib/db.js';
+import { srcOf } from './files.js';
+
+const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.nuxt', '.cache', '.idea', '.gradle', 'vendor', 'target', 'dist', 'build', '.terraform', '.mypy_cache', '.pytest_cache', '.tox', 'coverage']);
+const BIN = /\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|mp[34]|m4a|wav|ogg|flac|webm|mov|mkv|avi|zip|gz|tgz|bz2|xz|7z|rar|zst|jar|war|pdf|docx?|xlsx?|pptx?|odt|exe|dll|so|dylib|o|a|class|pyc|wasm|woff2?|ttf|otf|eot|sqlite3?|db|bin|iso|img|dmg|deb|rpm)$/i;
+const PROJ_MAX = 30;
+
+const projects = () => getSetting('code:projects', []);
+const authOf = (b) => (b && b.auth && b.auth.pass ? { user: String(b.auth.user || ''), pass: String(b.auth.pass) } : null);
+const local = (ctx) => { const s = ctx.query.get('src') || (ctx.body && ctx.body.src) || 'local'; if (s !== 'local') fail(400, 'Git работает для проектов на этом сервере', 'git-remote'); };
+const pth = (ctx) => ctx.query.get('path') || (ctx.body && ctx.body.path) || '/';
+
+/** обход папки через адаптер источника (одинаково для своего хранилища и SFTP) */
+async function walk(src, root, { maxFiles, onFile, maxDirs = 4000 }) {
+  const queue = [root];
+  let files = 0, dirs = 0, truncated = false;
+  while (queue.length) {
+    const d = queue.shift();
+    if (++dirs > maxDirs) { truncated = true; break; }
+    let list; try { list = (await src.list(d)).items; } catch { continue; }
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    for (const it of list) {
+      const p = path.posix.join(d, it.name);
+      if (it.dir) { if (!SKIP.has(it.name) && !it.link) queue.push(p); continue; }
+      if (files >= maxFiles) { truncated = true; queue.length = 0; break; }
+      files++;
+      if ((await onFile(p, it)) === false) { truncated = true; queue.length = 0; break; }
+    }
+  }
+  return truncated;
+}
+
+export function registerCode(r) {
+  r.get('/api/code/projects', () => ({ projects: projects() }));
+  r.post('/api/code/projects', (ctx) => {
+    const src = String(ctx.body.src || 'local'), p = String(ctx.body.path || '/');
+    srcOf(src); // проверим, что источник существует
+    const list = projects().filter((x) => !(x.src === src && x.path === p));
+    const name = String(ctx.body.name || path.posix.basename(p) || 'Корень').slice(0, 80);
+    list.unshift({ src, path: p, name, opened: Date.now(), auth: ctx.body.auth ? String(ctx.body.auth).slice(0, 80) : (projects().find((x) => x.src === src && x.path === p) || {}).auth || null });
+    setSetting('code:projects', list.slice(0, PROJ_MAX));
+    return { projects: projects() };
+  });
+  r.del('/api/code/projects', (ctx) => {
+    const src = ctx.query.get('src') || 'local', p = pth(ctx);
+    setSetting('code:projects', projects().filter((x) => !(x.src === src && x.path === p)));
+    return { projects: projects() };
+  });
+
+  // все файлы проекта — для Ctrl+P
+  r.get('/api/code/files', async (ctx) => {
+    const src = srcOf(ctx.query.get('src')), root = pth(ctx);
+    const out = [];
+    const base = root.replace(/\/+$/, '');
+    const truncated = await walk(src, root, { maxFiles: src.remote ? 5000 : 30000, onFile: (p) => { out.push(p.slice(base.length + 1)); } });
+    return { files: out, truncated };
+  });
+
+  // поиск по содержимому
+  r.get('/api/code/grep', async (ctx) => {
+    const src = srcOf(ctx.query.get('src')), root = pth(ctx);
+    const q = ctx.query.get('q') || '';
+    if (q.length < 2 || q.length > 500) fail(400, 'Минимум 2 символа');
+    const cs = ctx.query.get('case') === '1', word = ctx.query.get('word') === '1';
+    let re;
+    try {
+      const body = ctx.query.get('regex') === '1' ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      re = new RegExp(word ? '\\b(?:' + body + ')\\b' : body, cs ? 'gu' : 'giu');
+    } catch (e) { fail(400, 'Неверное регулярное выражение: ' + e.message); }
+    const results = [];
+    let matches = 0, scanned = 0;
+    const started = Date.now();
+    const base = root.replace(/\/+$/, '');
+    const truncated = await walk(src, root, { maxFiles: src.remote ? 1500 : 20000, onFile: async (p, it) => {
+      if (BIN.test(it.name) || (it.size != null && it.size > 1024 * 1024)) return;
+      if (Date.now() - started > 20000 || matches >= 1000) return false;
+      let t; try { t = (await src.readText(p)).text; } catch { return; }
+      scanned++;
+      const lines = t.split('\n');
+      const hits = [];
+      for (let i = 0; i < lines.length && hits.length < 100; i++) {
+        re.lastIndex = 0;
+        const m = re.exec(lines[i]);
+        if (m) {
+          const L = lines[i].replace(/\r$/, '');
+          const from = Math.max(0, m.index - 60);
+          hits.push({ line: i + 1, col: m.index, len: Math.max(1, m[0].length), text: L.slice(from, from + 220), off: from });
+        }
+      }
+      if (hits.length) { results.push({ path: p.slice(base.length + 1), hits }); matches += hits.length; }
+    } });
+    return { results, matches, scanned, truncated: truncated || matches >= 1000 };
+  });
+
+  /* ---------- Git ---------- */
+  r.get('/api/code/git/config', async () => ({ identity: getSetting('code:git', {}), git: await G.gitAvailable() }));
+  r.put('/api/code/git/config', (ctx) => {
+    const name = String(ctx.body.name || '').trim().slice(0, 100), email = String(ctx.body.email || '').trim().slice(0, 200);
+    if (!name || !/^[^\s@<>]+@[^\s@<>]+$/.test(email)) fail(400, 'Нужны имя и почта');
+    setSetting('code:git', { name, email });
+    return { identity: { name, email } };
+  });
+  r.get('/api/code/git/status', (ctx) => { local(ctx); return G.status(pth(ctx)); });
+  r.get('/api/code/git/diff', (ctx) => { local(ctx); return G.diff(pth(ctx), ctx.query.get('file'), ctx.query.get('untracked') === '1'); });
+  r.get('/api/code/git/log', (ctx) => { local(ctx); return G.log(pth(ctx), ctx.query.get('n')); });
+  r.get('/api/code/git/show', (ctx) => { local(ctx); return G.show(pth(ctx), ctx.query.get('hash')); });
+  r.get('/api/code/git/branches', (ctx) => { local(ctx); return G.branches(pth(ctx)); });
+  r.post('/api/code/git/checkout', (ctx) => { local(ctx); return G.checkout(pth(ctx), ctx.body.name, !!ctx.body.create); });
+  r.post('/api/code/git/init', (ctx) => { local(ctx); return G.init(pth(ctx)); });
+  r.post('/api/code/git/commit', async (ctx) => {
+    local(ctx);
+    const res = await G.commit(pth(ctx), ctx.body.message, ctx.body.files);
+    logEvent('git-commit', { ip: ctx.ip, ua: ctx.ua, detail: pth(ctx) + ' ' + res.hash });
+    return res;
+  });
+  r.post('/api/code/git/discard', (ctx) => { local(ctx); return G.discard(pth(ctx), ctx.body.files); });
+  r.post('/api/code/git/fetch', (ctx) => { local(ctx); return G.fetchRemote(pth(ctx), authOf(ctx.body)); });
+  r.post('/api/code/git/pull', async (ctx) => { local(ctx); const res = await G.pull(pth(ctx), authOf(ctx.body)); logEvent('git-pull', { ip: ctx.ip, ua: ctx.ua, detail: pth(ctx) }); return res; });
+  r.post('/api/code/git/push', async (ctx) => { local(ctx); const res = await G.push(pth(ctx), authOf(ctx.body)); logEvent('git-push', { ip: ctx.ip, ua: ctx.ua, detail: pth(ctx) }); return res; });
+  r.post('/api/code/git/clone', async (ctx) => {
+    local(ctx);
+    const res = await G.clone(pth(ctx), ctx.body.url, ctx.body.name, authOf(ctx.body));
+    logEvent('git-clone', { ip: ctx.ip, ua: ctx.ua, detail: String(ctx.body.url).slice(0, 200) });
+    return res;
+  });
+}
