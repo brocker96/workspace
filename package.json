@@ -1,6 +1,6 @@
 {
   "name": "workspace",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Личное рабочее пространство на своём сервере: пароли, заметки, код, терминал, файлы, почта, VPN и мониторинг с Telegram.",
   "type": "module",
   "private": true,

@@ -30,7 +30,14 @@ export function startSftp({ root, port, user = 'tester', password, clientPublicK
       }
       ctx.reject(['password', 'publickey']);
     });
-    client.on('ready', () => client.on('session', (accept) => accept().on('sftp', (acc) => serve(acc(), root))));
+    client.on('ready', () => client.on('session', (accept) => {
+      const sess = accept();
+      const pty = { cols: 80, rows: 24 };
+      sess.on('sftp', (acc) => serve(acc(), root));
+      sess.on('pty', (acc, _rej, info) => { pty.cols = info.cols; pty.rows = info.rows; acc && acc(); });
+      sess.on('window-change', (acc, _rej, info) => { pty.cols = info.cols; pty.rows = info.rows; acc && acc(); });
+      sess.on('shell', (acc) => fakeShell(acc(), user, pty));
+    }));
   });
   return new Promise((resolve) => srv.listen(port, '127.0.0.1', () => resolve({
     fingerprint: fp,
@@ -80,4 +87,28 @@ function serve(sftp, root) {
   sftp.on('RENAME', wrap((id, a, b) => { if (fs.existsSync(real(b))) throw new Error('exists'); fs.renameSync(real(a), real(b)); sftp.status(id, STATUS_CODE.OK); }));
   sftp.on('SETSTAT', wrap((id) => sftp.status(id, STATUS_CODE.OK)));
   sftp.on('FSETSTAT', wrap((id) => sftp.status(id, STATUS_CODE.OK)));
+}
+
+/** игрушечная оболочка для тестов терминала: эхо, несколько команд, цвета, exit */
+function fakeShell(st, user, pty) {
+  let line = '';
+  st.write('\x1b]0;' + user + '@test: ~\x07Добро пожаловать на тестовый сервер\r\n$ ');
+  st.on('data', (d) => {
+    for (const ch of d.toString('utf8')) {
+      if (ch === '\r') {
+        st.write('\r\n');
+        const cmd = line.trim(); line = '';
+        if (cmd === 'exit') { st.exit(0); st.end(); return; }
+        if (cmd === 'whoami') st.write(user + '\r\n');
+        else if (cmd === 'size') st.write(pty.cols + 'x' + pty.rows + '\r\n');
+        else if (cmd === 'colors') st.write('\x1b[31mкрасный\x1b[0m \x1b[1;32mзелёный\x1b[0m \x1b[38;5;208mоранжевый\x1b[0m\r\n');
+        else if (cmd === 'big') { for (let i = 1; i <= 20000; i++) st.write('строка ' + i + '\r\n'); }
+        else if (cmd.startsWith('echo ')) st.write(cmd.slice(5) + '\r\n');
+        else if (cmd) st.write(cmd + ': команда не найдена\r\n');
+        st.write('$ ');
+      } else if (ch === '\x7f') { if (line) { line = line.slice(0, -1); st.write('\b \b'); } }
+      else if (ch === '\x03') { line = ''; st.write('^C\r\n$ '); }
+      else if (ch >= ' ') { line += ch; st.write(ch); }
+    }
+  });
 }

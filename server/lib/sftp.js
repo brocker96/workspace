@@ -75,10 +75,9 @@ export function disconnect(id) {
 
 export function disconnectAll() { for (const id of [...pool.keys()]) disconnect(id); }
 
-/** creds: { password } или { privateKey, passphrase }; trust — подтверждённый отпечаток для нового сервера */
-export async function connect(id, creds = {}, trust = null) {
-  const h = hostGet(id);
-  disconnect(id);
+/** SSH-подключение с проверкой ключа хоста (общее для SFTP и терминала).
+ * creds: { password } или { privateKey, passphrase }; trust — подтверждённый отпечаток для нового сервера */
+export async function sshOpen(h, creds = {}, trust = null) {
   if (!creds.password && !creds.privateKey) fail(400, 'Нужен пароль или ключ', 'sftp-creds');
   if (creds.privateKey && (typeof creds.privateKey !== 'string' || creds.privateKey.length > 32768)) fail(400, 'Ключ выглядит неправильно');
   const conn = new Client();
@@ -119,11 +118,18 @@ export async function connect(id, creds = {}, trust = null) {
     if (/Timed out|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/i.test(m)) fail(504, 'Сервер не отвечает');
     fail(502, 'Не получилось подключиться: ' + m);
   }
+  if (!h.hostkey && seen) db.prepare('UPDATE sftp_hosts SET hostkey = ? WHERE id = ?').run(seen.fingerprint, h.id);
+  db.prepare('UPDATE sftp_hosts SET used = ? WHERE id = ?').run(Date.now(), h.id);
+  return { conn, seen };
+}
+
+export async function connect(id, creds = {}, trust = null) {
+  const h = hostGet(id);
+  disconnect(id);
+  const { conn, seen } = await sshOpen(h, creds, trust);
   const sftp = await new Promise((resolve, reject) => conn.sftp((e, s) => (e ? reject(e) : resolve(s)))).catch((e) => { conn.end(); fail(502, 'На сервере не включён SFTP: ' + e.message); });
   let root;
   try { root = await call(sftp, 'realpath', h.root || '.'); } catch (e) { conn.end(); fail(400, 'Папка «' + (h.root || '~') + '» на сервере не открывается'); }
-  if (!h.hostkey && seen) db.prepare('UPDATE sftp_hosts SET hostkey = ? WHERE id = ?').run(seen.fingerprint, id);
-  db.prepare('UPDATE sftp_hosts SET used = ? WHERE id = ?').run(Date.now(), id);
   const c = { conn, sftp, root, last: Date.now() };
   pool.set(id, c);
   const drop = () => { if (pool.get(id) === c) pool.delete(id); };

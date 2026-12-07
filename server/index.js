@@ -7,6 +7,7 @@ import { registerApi } from './routes/api.js';
 import { registerMonitor } from './routes/monitor.js';
 import { registerVault } from './routes/vault.js';
 import { registerFiles, serveShare } from './routes/files.js';
+import { registerTerm, handleUpgrade } from './routes/term.js';
 import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 
@@ -15,6 +16,7 @@ registerApi(r);
 registerMonitor(r);
 registerVault(r);
 registerFiles(r);
+registerTerm(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -56,6 +58,12 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     if (!res.headersSent) json(res, 500, { error: 'Ошибка на сервере' });
   }
+});
+
+// WebSocket терминала
+server.on('upgrade', (req, socket, head) => {
+  socket.on('error', () => {});
+  try { handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
 });
 
 server.listen(config.port, config.host, () => {
