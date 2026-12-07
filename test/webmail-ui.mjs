@@ -149,6 +149,31 @@ try {
   await page.mouse.move(0, 0);
   await shot('w5-page');
 
+  // «Это спам» → письмо в «Спаме»; там — «Не спам» обратно во «Входящие»
+  await page.getByRole('button', { name: 'Это спам' }).click();
+  await page.locator('.toast', { hasText: 'В «Спаме»' }).waitFor();
+  ok(await page.locator('.wm-row', { hasText: 'Скидки недели' }).count() === 0, '«Это спам»: письмо ушло из «Входящих»');
+  await page.locator('.wm-f', { hasText: 'Спам' }).click();
+  await page.locator('.wm-row', { hasText: 'Скидки недели' }).click();
+  await page.getByRole('button', { name: 'Не спам' }).waitFor();
+  ok(await page.getByRole('button', { name: 'Это спам' }).count() === 0, 'в «Спаме» вместо «Это спам» — «Не спам»');
+  await shot('w8-junk');
+  await page.getByRole('button', { name: 'Не спам' }).click();
+  await page.locator('.toast', { hasText: 'Во «Входящих»' }).waitFor();
+  await page.locator('.wm-f', { hasText: 'Входящие' }).click();
+  await page.locator('.wm-row', { hasText: 'Скидки недели' }).waitFor();
+  ok(true, '«Не спам»: письмо вернулось во «Входящие»');
+
+  // почта на телефоне: настройки и новый пароль ящика
+  await page.locator('.wm-phone').click();
+  ok(/me@example\.test/.test(await sheet().innerText()) && /993/.test(await sheet().innerText()), 'шторка «Почта на телефоне»: логин и порты');
+  await sheet().getByRole('button', { name: 'Выдать новый пароль' }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: 'Новый пароль' }).click();
+  await page.locator('.mail-pw .mono').waitFor();
+  ok(/^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(await page.locator('.mail-pw .mono').innerText()), 'новый пароль показан один раз');
+  await shot('w9-phone-settings');
+  await page.keyboard.press('Escape');
+
   // телефон: список → письмо → назад
   const ph = await browser.newContext({ ...devices['iPhone 13'] });
   await ph.addCookies([{ name: cookie.split('=')[0], value: cookie.split('=').slice(1).join('='), url: BASE }]);
@@ -168,6 +193,32 @@ try {
   await pp.locator('.wm-list').waitFor();
   ok(await pp.locator('.wm-read').isHidden(), '«Назад» — к списку');
   await ph.close();
+
+  // гость с ящиком friend@: только «Письма», без «Управления» и чужих ящиков
+  const inv = await api('POST', 'guests', { username: 'drug' });
+  const token = new URL(inv.link.replace('#/invite', 'invite')).searchParams.get('token');
+  let gc = '';
+  const gapi = async (m, p, b) => { const x = await fetch(BASE + '/api/' + p, { method: m, headers: { 'x-ws': '1', 'content-type': 'application/json', cookie: gc }, body: b ? JSON.stringify(b) : undefined }); const sc = x.headers.get('set-cookie'); if (sc) gc = sc.split(';')[0]; return x.json().catch(() => ({})); };
+  const gs = await gapi('POST', 'invite/start', { token, password: 'friend strong password' });
+  await gapi('POST', 'invite/finish', { ticket: gs.ticket, code: hotp(gs.secret, Math.floor(Date.now() / 30000)) });
+  const FR = (await api('GET', 'mail')).mailboxes.find((b) => b.local === 'friend').id;
+  await api('PUT', 'mail/mailboxes/' + FR, { user_id: inv.guest.id });
+  const gx = await browser.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  await gx.addCookies([{ name: gc.split('=')[0], value: gc.split('=').slice(1).join('='), url: BASE }]);
+  const gp = await gx.newPage();
+  gp.on('pageerror', (e) => errs.push('guest: ' + e.message));
+  await gp.goto(BASE + '/#/m/mail');
+  await gp.locator('.wm-row').first().waitFor();
+  ok(await gp.locator('.side-nav .nav-item[data-id="mail"]').count() === 1, 'гость: «Почта» в меню');
+  ok(await gp.locator('.wm-box1').innerText() === 'friend@example.test' && await gp.locator('select.wm-box').count() === 0, 'гость видит только свой ящик');
+  ok(!/\bnull\b/.test(await gp.locator('.wm-side').innerText()), 'гость: в боковой панели нет мусора');
+  ok(await gp.locator('.wm-admin').count() === 0 && await gp.locator('.wm-tabs').count() === 0, 'гостю нет «Управления»');
+  ok(await gp.locator('.wm-row', { hasText: 'Re: Встреча в субботу' }).count() === 1, 'гость читает свои письма');
+  await shot('w10-guest', gp);
+  await gp.goto(BASE + '/#/m/mail/admin');
+  await gp.locator('.wm-row').first().waitFor();
+  ok(await gp.locator('.mail-doms').count() === 0, 'гость по ссылке на «Управление» попадает в свои письма');
+  await gx.close();
 
   ok(!errs.length, 'без ошибок JS' + (errs.length ? ': ' + errs.join('; ') : ''));
   console.log('\nВсе проверки интерфейса веб-почты пройдены ✔');

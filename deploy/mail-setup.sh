@@ -34,7 +34,11 @@ if [ "$SYSTEMD" = 1 ]; then
   export DEBIAN_FRONTEND=noninteractive
   echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections
   echo "postfix postfix/mailname string $HOST" | debconf-set-selections
-  apt-get install -y -qq --no-install-recommends postfix dovecot-imapd dovecot-lmtpd dovecot-sieve rspamd python3 openssl >/dev/null
+  # redis-server нужен Rspamd для обучения спам-фильтра; системную службу на 6379 не включаем —
+  # порт нужен «Серверам», а у почты свой Redis на unix-сокете (workspace-mail-redis)
+  had_redis=0; dpkg -s redis-server >/dev/null 2>&1 && had_redis=1
+  apt-get install -y -qq --no-install-recommends postfix dovecot-imapd dovecot-lmtpd dovecot-sieve rspamd redis-server python3 openssl >/dev/null
+  [ "$had_redis" = 1 ] || systemctl disable --now --quiet redis-server 2>/dev/null || true
 fi
 
 # ---------- пользователь почты и папки ----------
@@ -211,7 +215,41 @@ if header :contains "X-Spam" "Yes" {
 SIEVE
 sievec /etc/dovecot/workspace-sieve/spam.sieve
 
-# ---------- Rspamd: подпись DKIM своих доменов, заголовки спама; без Redis (грейлистинг выключен) ----------
+# ---------- Redis только для Rspamd: статистика байесовского фильтра (кнопки «Спам / Не спам») ----------
+RDATA=/var/lib/workspace-mail-redis
+RSOCK=/run/workspace-mail-redis/redis.sock
+install -d -m 0750 -o _rspamd -g _rspamd "$RDATA"
+cat > /etc/workspace-mail/redis.conf <<CONF
+# Redis для Rspamd: без TCP-порта, только сокет; 64 МБ хватает на статистику спама
+port 0
+unixsocket $RSOCK
+unixsocketperm 700
+dir $RDATA
+dbfilename bayes.rdb
+save 900 1
+save 300 100
+maxmemory 64mb
+maxmemory-policy volatile-lru
+daemonize no
+loglevel warning
+logfile ""
+CONF
+cat > /etc/rspamd/local.d/redis.conf <<CONF
+servers = "$RSOCK";
+CONF
+# обучаемся на кнопках в веб-почте и сами на явном спаме / явно чистых письмах;
+# фильтр начинает голосовать после 50 писем каждого вида (по умолчанию 200 — долго для личной почты)
+cat > /etc/rspamd/local.d/classifier-bayes.conf <<'CONF'
+min_learns = 50;
+autolearn {
+  spam_threshold = 9.0;
+  ham_threshold = -2.0;
+  check_balance = true;
+  min_balance = 0.9;
+}
+CONF
+
+# ---------- Rspamd: подпись DKIM своих доменов, заголовки спама; грейлистинг выключен ----------
 cat > /etc/rspamd/local.d/dkim_signing.conf <<CONF
 path = "$DKIM/\$domain.\$selector.key";
 selector = "ws";
@@ -249,8 +287,12 @@ if [ "$SYSTEMD" = 1 ]; then
   sed "s#/var/lib/workspace#$DATA#g; s#/opt/workspace#$APP#g" "$APP/deploy/workspace-mail.service" > /etc/systemd/system/workspace-mail.service
   sed "s#/var/lib/workspace#$DATA#g" "$APP/deploy/workspace-mail.path" > /etc/systemd/system/workspace-mail.path
   sed "s#/var/lib/workspace#$DATA#g" "$APP/deploy/workspace-mail.timer" > /etc/systemd/system/workspace-mail.timer
+  cp "$APP/deploy/workspace-mail-redis.service" /etc/systemd/system/workspace-mail-redis.service
+  install -d /etc/systemd/system/rspamd.service.d
+  printf '[Unit]\nWants=workspace-mail-redis.service\nAfter=workspace-mail-redis.service\n' > /etc/systemd/system/rspamd.service.d/workspace.conf
   systemctl daemon-reload
   systemctl enable --quiet --now workspace-mail.path workspace-mail.timer
+  systemctl enable --quiet --now workspace-mail-redis.service
   systemctl enable --quiet rspamd dovecot postfix
   systemctl restart rspamd dovecot postfix
   if command -v ufw >/dev/null; then
@@ -259,7 +301,11 @@ if [ "$SYSTEMD" = 1 ]; then
   systemctl start workspace-mail.service || true
 else
   pkill -x rspamd 2>/dev/null || true; doveadm stop 2>/dev/null || true; postfix stop 2>/dev/null || true
+  pkill -f 'redis-server .*workspace-mail-redis' 2>/dev/null || true
   sleep 1
+  install -d -m 0750 -o _rspamd -g _rspamd /run/workspace-mail-redis
+  setpriv --reuid=_rspamd --regid=_rspamd --clear-groups redis-server /etc/workspace-mail/redis.conf </dev/null >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$RSOCK" ] && break; sleep 0.3; done
   install -d -m 0755 -o _rspamd -g _rspamd /run/rspamd
   rspamd -u _rspamd -g _rspamd </dev/null >/dev/null 2>&1
   dovecot </dev/null >/dev/null

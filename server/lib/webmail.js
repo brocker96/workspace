@@ -191,6 +191,45 @@ export async function remove(box, folder, b) {
   }, { write: true });
   forget(box, folder);
 }
+/** «Это спам» / «Не спам»: учим байесовский фильтр Rspamd на исходнике письма и переносим в «Спам» или во «Входящие».
+ *  Если Rspamd недоступен — письмо всё равно переносим, а в ответе говорим, что фильтр не научился. */
+async function learn(kind, source) {
+  try {
+    const r = await fetch(config.mailRspamd.replace(/\/$/, '') + '/learn' + kind, { method: 'POST', body: source, signal: AbortSignal.timeout(15000) });
+    // 204 без тела — Rspamd пропустил письмо (слишком короткое и т. п.), это не поломка
+    if (r.status === 204) return 'short';
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.success) return 'ok';
+    // уже учили этим же письмом — не ошибка (Rspamd сам переучивает, если раньше было наоборот)
+    if (/already learned/i.test(j.error || '')) return 'ok';
+    // в письме меньше ~11 слов — байесовскому фильтру не на чем учиться; это не поломка
+    if (/less tokens than required/i.test(j.error || '')) return 'short';
+    return 'fail';
+  } catch { return 'fail'; }
+}
+export async function spam(box, folder, b) {
+  const set = uidSet(b.uids);
+  const isSpam = b.spam !== false;
+  const cl = await client(box);
+  const junk = await specialPath(cl, '\\Junk');
+  const to = isSpam ? junk : 'INBOX';
+  if (isSpam && !junk) fail(500, 'В ящике нет папки «Спам»');
+  let learned = 0, failed = 0, short = 0;
+  await withFolder(box, folder, async (c) => {
+    const list = [];
+    for await (const m of c.fetch(set, { uid: true, source: true }, { uid: true })) list.push(m);
+    // по одному: Rspamd учится быстро, а держать в памяти сотню больших писем не хочется
+    for (const m of list.slice(0, 100)) {
+      if (!m.source) continue;
+      const res = await learn(isSpam ? 'spam' : 'ham', m.source);
+      if (res === 'ok') learned++; else if (res === 'short') short++; else failed++;
+    }
+    if (isSpam) await c.messageFlagsAdd(set, ['\\Seen'], { uid: true });
+    if (folder !== to) await c.messageMove(set, to, { uid: true });
+  }, { write: true });
+  forget(box, folder);
+  return { ok: true, learned, failed, short, moved: folder !== to ? to : null };
+}
 function forget(box, folder) { for (const k of cache.keys()) if (k.startsWith(box.id + '|' + folder + '|')) cache.delete(k); }
 
 /* ---------- отправка и черновики ---------- */

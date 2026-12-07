@@ -17,11 +17,12 @@
     const parts = raw.split('/').filter(Boolean);
     if (parts[0] === 'invite' && (!W.user || W.isGuest())) return ['invite'];
     if (!W.user) return W.state.setup ? ['setup'] : ['login'];
-    // гость: только «Серверы» и свои настройки безопасности
+    // гость: только «Серверы», выданные VPN и почта, свои настройки безопасности
     if (W.isGuest()) {
       if (parts[0] === 'settings' && (!parts[1] || ['security', 'sessions'].includes(parts[1]))) return ['settings', parts[1]];
       if (parts[0] === 'm' && parts[1] === 'servers') return ['module', 'servers', parts[2]];
       if (parts[0] === 'm' && parts[1] === 'vpn' && W.user.vpn) return ['module', 'vpn'];
+      if (parts[0] === 'm' && parts[1] === 'mail' && W.user.mail) return ['module', 'mail'];
       return ['module', 'servers'];
     }
     if (!parts.length) return ['home'];
@@ -46,7 +47,7 @@
     const groups = [];
     W.MODULES.forEach((m) => {
       if (!m.group) return;
-      if (W.isGuest() && m.id !== 'servers' && !(m.id === 'vpn' && W.user.vpn)) return;
+      if (W.isGuest() && m.id !== 'servers' && !(m.id === 'vpn' && W.user.vpn) && !(m.id === 'mail' && W.user.mail)) return;
       let g = groups.find((x) => x.name === m.group);
       if (!g) groups.push((g = { name: m.group, items: [] }));
       g.items.push(m);
@@ -82,6 +83,7 @@
       tab('servers', 'server', 'Серверы', '#/m/servers'),
       h('button.tab.center', { type: 'button', 'aria-label': 'Поиск и команды', onclick: () => W.palette() }, h('span.bubble', icon('command')), h('span', 'Команды')),
       W.user.vpn ? tab('vpn', 'vpn', 'VPN', '#/m/vpn') : null,
+      W.user.mail ? tab('mail', 'mail', 'Почта', '#/m/mail') : null,
       tab('settings', 'settings', 'Аккаунт', '#/settings/security'))
       : h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
       tab('home', 'home', 'Главная', '#/'),
@@ -107,7 +109,7 @@
   function markActive(id) {
     if (!shell) return;
     shell.side.querySelectorAll('[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id));
-    const tabIds = W.isGuest() ? ['servers', 'vpn', 'settings'] : ['home', 'monitor', 'vault'];
+    const tabIds = W.isGuest() ? ['servers', 'vpn', 'mail', 'settings'] : ['home', 'monitor', 'vault'];
     shell.tabs.querySelectorAll('.tab[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id || (a.dataset.id === 'more' && id && !tabIds.includes(id))));
   }
 
@@ -258,6 +260,7 @@
     if (W.isGuest()) {
       list.push({ group: 'Разделы', icon: 'server', label: 'Серверы', run: () => W.go('#/m/servers') });
       if (W.user.vpn) list.push({ group: 'Разделы', icon: 'vpn', label: 'VPN', run: () => W.go('#/m/vpn') });
+      if (W.user.mail) list.push({ group: 'Разделы', icon: 'mail', label: 'Почта', run: () => W.go('#/m/mail') });
       [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor']]
         .forEach(([t, l, ic]) => list.push({ group: 'Аккаунт', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
       if (W.serversCommands) list.push(...W.serversCommands());

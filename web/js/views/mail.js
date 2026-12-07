@@ -161,7 +161,7 @@
         const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + b.display, onclick: () => W.menu(more, [
           { icon: 'phone', label: 'Настройки для программ', onClick: () => clientSheet(b) },
           { icon: 'key', label: 'Пароль', onClick: () => passwordSheet(b) },
-          { icon: 'edit', label: 'Имя и размер', onClick: () => editSheet(b) },
+          { icon: 'edit', label: st.guests.length ? 'Имя, размер, чей ящик' : 'Имя и размер', onClick: () => editSheet(b) },
           { icon: b.active ? 'stop' : 'play', label: b.active ? 'Отключить вход' : 'Включить вход', onClick: () => act(() => api.put('mail/mailboxes/' + b.id, { active: !b.active }), b.active ? 'Вход отключён — почта продолжает приходить' : 'Вход включён') },
           '-',
           { icon: 'trash', label: 'Удалить', danger: true, onClick: async () => {
@@ -171,7 +171,7 @@
         const frac = b.quota_mb && b.used != null ? Math.min(1, b.used / (b.quota_mb * MB)) : 0;
         return h('div.li.vpn-li' + (b.active ? '' : '.off'),
           h('div.li-ic' + (b.active ? '' : '.bad'), icon('at')),
-          h('div.li-main', h('b', b.display, b.active ? null : h('span.badge.bad', 'вход отключён')),
+          h('div.li-main', h('b', b.display, b.active ? null : h('span.badge.bad', 'вход отключён'), b.guest ? h('span.badge', 'гость: ' + b.guest) : null),
             h('span', [b.name || null, b.used != null ? W.bytes(b.used) + (b.quota_mb ? ' из ' + quotaText(b.quota_mb) : '') : null].filter(Boolean).join(' · ') || 'пусто'),
             b.quota_mb ? h('div.vpn-limit', h('div.vpn-bar' + (frac >= 1 ? '.full' : frac >= 0.8 ? '.warn' : ''), h('i', { style: { width: Math.max(1, frac * 100) + '%' } }))) : null),
           more);
@@ -182,20 +182,25 @@
       if (!QUOTAS.some(([v]) => v === cur)) s.append(h('option', { value: cur, selected: true }, quotaText(cur)));
       return s;
     };
+    // ящик можно отдать гостю: он увидит его в своей веб-почте (и больше ничего из почты)
+    const ownerSel = (cur = null) => h('select.input', { 'aria-label': 'Чей ящик' }, h('option', { value: '', selected: !cur }, 'Мой'),
+      st.guests.map((g) => h('option', { value: g.id, selected: g.id === cur }, 'Гостя: ' + g.username)));
+    const ownerHint = 'Гость видит в веб-почте только свои ящики; «Управление» ему недоступно.';
     function boxSheet(domainId) {
       const local = inp({ placeholder: 'имя', autocomplete: 'off', maxlength: 64 });
       const dom = h('select.input', st.domains.map((d) => h('option', { value: d.id, selected: d.id === domainId }, '@' + d.display)));
       const name = inp({ placeholder: 'Вадим', maxlength: 80 });
       const pass = W.passwordInput({ placeholder: 'оставь пустым — придумаю сам', autocomplete: 'new-password' });
-      const quota = quotaSel(0);
+      const quota = quotaSel(0), owner = ownerSel();
       W.sheet({ title: 'Новый ящик', body: [
         h('label.field', h('span', 'Адрес'), h('div.mail-addr', local, dom)),
         field('Имя отправителя', name, 'Так тебя увидят получатели: «Вадим <имя@домен>»'),
         field('Пароль', pass, 'Для почтовых программ на телефоне и компьютере. От 8 символов; Workspace хранит только хеш.'),
-        field('Размер ящика', quota)],
+        field('Размер ящика', quota),
+        st.guests.length ? field('Чей ящик', owner, ownerHint) : null],
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать', kind: 'primary', onClick: async (close) => {
         try {
-          const r = await api.post('mail/mailboxes', { domain_id: +dom.value, local: local.value, name: name.value, password: pass.input.value || undefined, quota_mb: +quota.value });
+          const r = await api.post('mail/mailboxes', { domain_id: +dom.value, local: local.value, name: name.value, password: pass.input.value || undefined, quota_mb: +quota.value, user_id: owner.value ? +owner.value : null });
           close(); await load();
           W.toast('Ящик ' + r.mailbox.display + ' создан' + (r.auto.length ? '; на него же — ' + r.auto.join(', ') : ''), 'ok');
           clientSheet(r.mailbox, r.password);
@@ -203,9 +208,12 @@
       } }] });
     }
     function editSheet(b) {
-      const name = inp({ value: b.name, maxlength: 80 }), quota = quotaSel(b.quota_mb);
-      W.sheet({ title: b.display, body: [field('Имя отправителя', name), field('Размер ящика', quota, b.used != null ? 'Сейчас занято ' + W.bytes(b.used) : null)],
-        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => { if (await act(() => api.put('mail/mailboxes/' + b.id, { name: name.value, quota_mb: +quota.value }), 'Сохранено')) close(); } }] });
+      const name = inp({ value: b.name, maxlength: 80 }), quota = quotaSel(b.quota_mb), owner = ownerSel(b.user_id);
+      W.sheet({ title: b.display, body: [field('Имя отправителя', name), field('Размер ящика', quota, b.used != null ? 'Сейчас занято ' + W.bytes(b.used) : null),
+        st.guests.length || b.user_id ? field('Чей ящик', owner, ownerHint) : null],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
+          if (await act(() => api.put('mail/mailboxes/' + b.id, { name: name.value, quota_mb: +quota.value, user_id: owner.value ? +owner.value : null }), 'Сохранено')) close();
+        } }] });
     }
     function passwordSheet(b) {
       const pass = W.passwordInput({ placeholder: 'новый пароль', autocomplete: 'new-password' });

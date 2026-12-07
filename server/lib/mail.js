@@ -108,7 +108,9 @@ export function overview() {
   }));
   const mailboxes = db.prepare('SELECT m.*, d.name domain FROM mailboxes m JOIN mail_domains d ON d.id = m.domain_id ORDER BY d.name, m.local').all().map((b) => boxView(b, st));
   const aliases = db.prepare('SELECT a.*, d.name domain FROM mail_aliases a JOIN mail_domains d ON d.id = a.domain_id ORDER BY d.name, a.local = \'\', a.local').all().map(aliasView);
-  return { enabled: enabled(), host: host(), ip: serverIp(), status: publicStatus(st), domains, mailboxes, aliases, client: clientSettings() };
+  const guests = db.prepare("SELECT id, username FROM users WHERE role = 'guest' ORDER BY username").all();
+  for (const b of mailboxes) b.guest = b.user_id ? guests.find((g) => g.id === b.user_id)?.username || null : null;
+  return { enabled: enabled(), host: host(), ip: serverIp(), status: publicStatus(st), domains, mailboxes, aliases, guests, client: clientSettings() };
 }
 function publicStatus(st) {
   const fresh = st.ts && Date.now() - st.ts < 2 * 3600e3;
@@ -198,8 +200,8 @@ export async function addMailbox(b, meta = {}) {
   const generated = b.password ? null : genPassword();
   const pw = generated || needPassword(b.password);
   const quota = quotaOf(b.quota_mb);
-  const id = db.prepare('INSERT INTO mailboxes (domain_id, local, name, hash, quota_mb, active, created) VALUES (?, ?, ?, ?, ?, 1, ?)')
-    .run(d.id, local, String(b.name || '').trim().slice(0, 80), hashPassword(pw), quota, Date.now()).lastInsertRowid;
+  const id = db.prepare('INSERT INTO mailboxes (domain_id, local, name, hash, quota_mb, active, user_id, created) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+    .run(d.id, local, String(b.name || '').trim().slice(0, 80), hashPassword(pw), quota, guestOf(b.user_id), Date.now()).lastInsertRowid;
   // postmaster@ и abuse@ должны доходить до живого человека (этого требуют почтовые сервисы) — на первый ящик домена
   const auto = [];
   if (db.prepare('SELECT COUNT(*) n FROM mailboxes WHERE domain_id = ?').get(d.id).n === 1) {
@@ -213,6 +215,16 @@ export async function addMailbox(b, meta = {}) {
   await sync();
   return { mailbox: boxView(boxRow(id)), password: generated, auto };
 }
+/** ящик можно отдать гостю: тогда в веб-почте он видит только свои ящики; null — ящик владельца */
+function guestOf(v) {
+  if (v === null || v === '' || v === 0 || v === undefined) return null;
+  const u = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'guest'").get(+v);
+  if (!u) fail(400, 'Нет такого гостя', 'user_id');
+  return u.id;
+}
+const guestName = (v) => (v ? db.prepare('SELECT username FROM users WHERE id = ?').get(+v)?.username : null);
+/** ящики гостя (для веб-почты и бокового меню) */
+export const guestBoxes = (userId) => db.prepare('SELECT id FROM mailboxes WHERE user_id = ? ORDER BY id').all(userId).map((r) => mailboxOf(r.id));
 const quotaOf = (v) => { const n = Math.round(Number(v) || 0); if (n < 0 || n > 1e7) fail(400, 'Размер ящика — от 0 (без ограничения) до 10 ТБ', 'quota_mb'); return n; };
 export async function updateMailbox(id, b, meta = {}) {
   const m = boxRow(id);
@@ -220,6 +232,7 @@ export async function updateMailbox(id, b, meta = {}) {
   if (b.name !== undefined) { sets.push('name = ?'); vals.push(String(b.name || '').trim().slice(0, 80)); }
   if (b.quota_mb !== undefined) { sets.push('quota_mb = ?'); vals.push(quotaOf(b.quota_mb)); }
   if (b.active !== undefined) { sets.push('active = ?'); vals.push(b.active ? 1 : 0); }
+  if (b.user_id !== undefined) { sets.push('user_id = ?'); vals.push(guestOf(b.user_id)); }
   let generated = null;
   if (b.password !== undefined || b.reset) {
     generated = b.reset ? genPassword() : null;
@@ -229,6 +242,7 @@ export async function updateMailbox(id, b, meta = {}) {
   db.prepare(`UPDATE mailboxes SET ${sets.join(', ')} WHERE id = ?`).run(...vals, m.id);
   if (b.active !== undefined && !!b.active !== !!m.active) logEvent(b.active ? 'mail-box-on' : 'mail-box-off', { ...meta, detail: addrOf(m) });
   if (sets.some((s) => s.startsWith('hash'))) logEvent('mail-box-password', { ...meta, detail: addrOf(m) });
+  if (b.user_id !== undefined && (guestOf(b.user_id) || null) !== (m.user_id || null)) logEvent('mail-box-owner', { ...meta, detail: addrOf(m) + ' → ' + (guestName(b.user_id) || 'владелец') });
   await sync();
   return { mailbox: boxView(boxRow(m.id)), password: generated };
 }

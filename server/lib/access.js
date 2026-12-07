@@ -84,6 +84,12 @@ const FILES = new Set(['GET /api/files/list', 'GET /api/files/raw', 'GET /api/fi
 // VPN: гость видит и заводит только свои устройства (проверяет routes/vpn.js), и только если владелец выдал VPN
 const VPN = new Set(['GET /api/vpn', 'GET /api/vpn/stats', 'POST /api/vpn/devices', 'GET /api/vpn/devices/:id', 'PUT /api/vpn/devices/:id',
   'POST /api/vpn/devices/:id/rotate', 'DELETE /api/vpn/devices/:id']);
+// Почта: только веб-почта и только ящики, которые владелец отдал гостю (проверяет routes/mail.js)
+const MAIL = new Set(['GET /api/mail/web', 'GET /api/mail/web/:box/folders', 'GET /api/mail/web/:box/messages', 'GET /api/mail/web/:box/message/:uid',
+  'GET /api/mail/web/:box/html/:uid', 'GET /api/mail/web/:box/att/:uid/:i', 'GET /api/mail/web/:box/raw/:uid', 'POST /api/mail/web/:box/flags',
+  'POST /api/mail/web/:box/move', 'POST /api/mail/web/:box/spam', 'POST /api/mail/web/:box/password', 'POST /api/mail/web/:box/delete',
+  'POST /api/mail/web/:box/send', 'POST /api/mail/web/:box/draft', 'GET /api/mail/web/:box/draft/:uid']);
+export const guestMail = (userId) => db.prepare('SELECT COUNT(*) n FROM mailboxes WHERE user_id = ?').get(userId).n;
 export const guestVpn = (userId) => (db.prepare('SELECT vpn_max FROM users WHERE id = ?').get(userId) || {}).vpn_max || 0;
 
 /** проверка запроса гостя; route — шаблон маршрута ('GET /api/servers/:id') */
@@ -91,6 +97,7 @@ export async function guard(ctx, route) {
   if (!isGuest(ctx.user)) return;
   if (own.includes(route)) return;
   if (VPN.has(route)) { if (!guestVpn(ctx.user.user_id)) fail(403, 'Владелец не выдал тебе VPN', 'forbidden'); return; }
+  if (MAIL.has(route)) { if (!guestMail(ctx.user.user_id)) fail(403, 'Владелец не выдал тебе почту', 'forbidden'); return; }
   if (route in SRV) {
     const perm = SRV[route];
     if (perm) need(ctx.user, ctx.params.id, perm === 'view' ? null : perm);

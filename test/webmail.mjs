@@ -1,7 +1,8 @@
 // Тест веб-почты 7b на настоящих Postfix + Dovecot + Rspamd: папки и счётчики, список и поиск, чтение,
 // HTML письма в песочнице (CSP, без скриптов, внешние картинки по кнопке), вложения, ответ (\Answered),
 // пересылка с вложениями исходного письма, черновики, перемещение и корзина, копия в «Отправленных» и DKIM,
-// уведомления в Telegram о новых письмах (фейковый Bot API).
+// уведомления в Telegram о новых письмах (фейковый Bot API); 7c — «Это спам / Не спам» с обучением Rspamd (Redis),
+// ящик гостя: гость видит только свои ящики, «Управление» ему закрыто, может выдать себе новый пароль для телефона.
 // Как test/mail.mjs — только в одноразовом контейнере, от root, после deploy/mail-setup.sh --host mail.example.test --no-systemd:
 //   WS_MAIL_SYSTEM_TEST=1 node test/webmail.mjs
 process.removeAllListeners('warning');
@@ -155,6 +156,56 @@ try {
   await smtp.sendMail({ from: 'me@example.test', to: 'me@example.test', subject: 'не уведомлять', text: 'x' });
   await sleep(1600);
   ok(!sent.some((x) => /не уведомлять/.test(x.text)), 'ящик без уведомлений — молчит');
+
+  /* ---------- «Это спам» / «Не спам»: Rspamd учится, письмо переезжает ---------- */
+  const learned = async () => (await (await fetch('http://127.0.0.1:11334/stat')).json()).learned;
+  const l0 = await learned();
+  await smtp.sendMail({ from: 'Казино <win@example.test>', to: 'you@example.test', subject: 'Выигрыш ' + Date.now(),
+    text: 'Поздравляем! Вы выиграли главный приз нашего казино. Чтобы забрать деньги, перейдите по ссылке и введите данные карты до конца дня. Бонус удвоится, если пригласите друзей.' });
+  const sp = await waitFor(async () => (await api('GET', `mail/web/${YOU}/messages?folder=INBOX`)).messages.find((x) => /Выигрыш/.test(x.subject)), 'письмо-спам');
+  r = await api('POST', `mail/web/${YOU}/spam?folder=INBOX`, { uids: [sp.uid], spam: true });
+  ok(r.ok && r.learned === 1 && r.failed === 0 && r.moved === 'Junk', '«Это спам»: фильтр научился, письмо в «Спаме»');
+  ok((await learned()) === l0 + 1, 'Rspamd: счётчик обученных писем вырос (статистика в Redis)');
+  const junk = await api('GET', `mail/web/${YOU}/messages?folder=Junk`);
+  const js = junk.messages.find((x) => /Выигрыш/.test(x.subject));
+  ok(js && js.seen && !(await api('GET', `mail/web/${YOU}/messages?folder=INBOX`)).messages.some((x) => /Выигрыш/.test(x.subject)), 'во «Входящих» его больше нет, в «Спаме» — прочитанным');
+  r = await api('POST', `mail/web/${YOU}/spam?folder=Junk`, { uids: [js.uid], spam: false });
+  ok(r.learned === 1 && r.moved === 'INBOX', '«Не спам»: переучился и вернулся во «Входящие»');
+  await smtp.sendMail({ from: 'x@example.test', to: 'you@example.test', subject: 'Коротко', text: 'ок' });
+  const sh = await waitFor(async () => (await api('GET', `mail/web/${YOU}/messages?folder=INBOX`)).messages.find((x) => x.subject === 'Коротко'), 'короткое письмо');
+  r = await api('POST', `mail/web/${YOU}/spam?folder=INBOX`, { uids: [sh.uid] });
+  ok(r.short === 1 && r.learned === 0 && r.failed === 0 && r.moved === 'Junk', 'слишком короткое: не ошибка, просто не на чем учиться — но в «Спам» уехало');
+  ok((await api('GET', `mail/web/${YOU}/messages?folder=INBOX`)).messages.some((x) => /Выигрыш/.test(x.subject)), 'письмо снова во «Входящих»');
+
+  /* ---------- ящик гостя ---------- */
+  const inv = await api('POST', 'guests', { username: 'friend' });
+  const token = new URL(inv.link.replace('#/invite', 'invite')).searchParams.get('token');
+  let gc = '';
+  const gapi = async (m, p, b) => { const x = await fetch(BASE + '/api/' + p, { method: m, headers: { 'x-ws': '1', 'content-type': 'application/json', cookie: gc }, body: b ? JSON.stringify(b) : undefined }); const sc = x.headers.get('set-cookie'); if (sc) gc = sc.split(';')[0]; const j = await x.json().catch(() => ({})); j._status = x.status; return j; };
+  const gs = await gapi('POST', 'invite/start', { token, password: 'friend strong password' });
+  await gapi('POST', 'invite/finish', { ticket: gs.ticket, code: hotp(gs.secret, Math.floor(Date.now() / 30000)) });
+  ok((await gapi('GET', 'state')).user.mail === 0, 'гость без ящика: mail = 0');
+  ok((await gapi('GET', 'mail/web'))._status === 403, 'без выданного ящика веб-почта закрыта');
+  await api('PUT', `mail/mailboxes/${YOU}`, { user_id: inv.guest.id });
+  ok((await api('GET', 'mail')).mailboxes.find((b) => b.id === YOU).guest === 'friend', 'владелец видит, что ящик у гостя');
+  ok((await gapi('GET', 'state')).user.mail === 1, 'state гостя: есть почта');
+  w = await gapi('GET', 'mail/web');
+  ok(w.guest && w.boxes.length === 1 && w.boxes[0].id === YOU && w.boxes[0].notify === null, 'гость видит только свой ящик, без Telegram');
+  ok((await gapi('GET', `mail/web/${YOU}/messages?folder=INBOX`)).messages.length > 0, 'гость читает свои письма');
+  ok((await gapi('GET', `mail/web/${ME}/messages?folder=INBOX`))._status === 404, 'чужой ящик гостю не открыть');
+  ok((await gapi('POST', `mail/web/${ME}/send`, { to: 'x@example.test', text: 'x' }))._status === 404, 'и не отправить из него');
+  for (const [m, p, b] of [['GET', 'mail'], ['POST', 'mail/mailboxes', { domain_id: D, local: 'evil' }], ['PUT', `mail/mailboxes/${YOU}`, { quota_mb: 0 }], ['PUT', `mail/web/${YOU}/notify`, { on: true }], ['GET', `mail/domains/${D}/dns`]])
+    ok((await gapi(m, p, b))._status === 403, 'гостю закрыто: ' + m + ' ' + p);
+  const np = await gapi('POST', `mail/web/${YOU}/password`, {});
+  ok(/^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(np.password) && np.client.imap.port === 993, 'гость выдал себе новый пароль для телефона');
+  const { ImapFlow } = require('imapflow');
+  const im = new ImapFlow({ host: '127.0.0.1', port: 993, secure: true, tls: { rejectUnauthorized: false }, auth: { user: 'you@example.test', pass: np.password }, logger: false });
+  await waitFor(async () => { try { await im.connect(); return true; } catch { return false; } }, 'вход по новому паролю', 5000);
+  ok(im.usable, 'новый пароль работает в IMAP');
+  await im.logout();
+  await api('PUT', `mail/mailboxes/${YOU}`, { user_id: null });
+  ok((await gapi('GET', `mail/web/${YOU}/folders`))._status === 403, 'ящик забрали — гостю снова закрыто');
+  ok((await api('PUT', `mail/mailboxes/${YOU}`, { user_id: 99999 }))._status === 400, 'отдать несуществующему гостю нельзя');
 
   /* ---------- выключенный ящик ---------- */
   await api('PUT', `mail/mailboxes/${ME}`, { active: false });

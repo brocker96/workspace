@@ -29,11 +29,13 @@
   }
   const b64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(file); });
 
-  W.mailTabs = (cur) => h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
+  // гостю «Управление» не показываем — у него только свои ящики
+  W.mailTabs = (cur) => W.isGuest() ? null : h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
     h('button' + (cur === 'admin' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), 'Управление'));
 
   W.modViews.mail = function (sub) {
-    if (sub === 'admin') return W.mailAdmin();
+    const guest = W.isGuest();
+    if (sub === 'admin' && !guest) return W.mailAdmin();
     const page = h('div.page.wm-page');
     const S = { boxes: [], box: null, folders: [], folder: 'INBOX', list: null, page: 1, q: '', unread: false, open: null, msg: null, images: false };
     let timer = null;
@@ -50,6 +52,12 @@
       let r;
       try { r = await api.get('mail/web'); } catch (e) { page.replaceChildren(h('p.muted', e.message)); return; }
       S.boxes = r.boxes.filter((b) => b.active);
+      S.client = r.client;
+      if (guest && (!r.enabled || !S.boxes.length)) {
+        page.replaceChildren(h('div.glass.card.empty', h('div.tile-ic', icon('mail')), h('h3', 'Ящика пока нет'),
+          h('p', r.boxes.length ? 'Твой ящик сейчас выключен — спроси владельца.' : 'Владелец ещё не выдал тебе почтовый ящик.')));
+        return;
+      }
       if (!r.enabled || !S.boxes.length) {
         // почты ещё нет — отправляем в «Управление»
         page.replaceChildren(W.mailTabs('web'), h('div.glass.card.empty', h('div.tile-ic', icon('mail')), h('h3', r.enabled ? 'Ящиков пока нет' : 'Почтовый сервер ещё не поставлен'),
@@ -92,7 +100,7 @@
     function renderSide() {
       const pick = S.boxes.length > 1 ? h('select.input.wm-box', { 'aria-label': 'Ящик', onchange: (e) => { S.box = S.boxes.find((b) => b.id === +e.target.value); localStorage.setItem('ws:mailBox', S.box.id); openFolder('INBOX'); } },
         S.boxes.map((b) => h('option', { value: b.id, selected: b.id === S.box.id }, b.display))) : h('div.wm-box1', icon('at'), h('span', S.box.display));
-      const bell = h('button.icon-btn.sm' + (S.box.notify ? '.on' : ''), { type: 'button', 'aria-label': S.box.notify ? 'Уведомления в Telegram включены' : 'Уведомлять в Telegram', title: 'Уведомления о новых письмах в Telegram',
+      const bell = guest ? null : h('button.icon-btn.sm' + (S.box.notify ? '.on' : ''), { type: 'button', 'aria-label': S.box.notify ? 'Уведомления в Telegram включены' : 'Уведомлять в Telegram', title: 'Уведомления о новых письмах в Telegram',
         onclick: async () => { const on = !S.box.notify; if (await act(() => api.put(base() + '/notify', { on }), on ? 'Новые письма — в Telegram' : 'Уведомления выключены')) { S.box.notify = on; renderSide(); } } }, icon('bell'));
       side.replaceChildren(
         h('div.wm-boxrow', pick, bell),
@@ -100,7 +108,8 @@
         h('nav.wm-folders', S.folders.map((f) => h('button.wm-f' + (f.path === S.folder ? '.on' : ''), { type: 'button', onclick: () => openFolder(f.path) },
           icon(FICON[f.special] || 'folder'), h('span', f.name), f.unseen && f.special !== '\\Sent' && f.special !== '\\Drafts' ? h('b', String(f.unseen)) : f.special === '\\Drafts' && f.total ? h('i', String(f.total)) : null))),
         h('div.spacer'),
-        h('button.wm-f.wm-admin', { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), h('span', 'Управление почтой')));
+        h('button.wm-f.wm-phone', { type: 'button', onclick: () => phoneSheet() }, icon('phone'), h('span', 'Почта на телефоне')),
+        ...(guest ? [] : [h('button.wm-f.wm-admin', { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), h('span', 'Управление почтой'))]));
     }
 
     /* ---------- середина: поиск и список ---------- */
@@ -122,7 +131,8 @@
         h('div.wm-list-head', h('div.wm-list-title', h('b', cur.name), h('span.faint', S.q ? 'найдено ' + l.total : l.total ? String(l.total) : '')), fsel,
           h('button.icon-btn.sm' + (S.unread ? '.on' : ''), { type: 'button', 'aria-label': 'Только непрочитанные', title: 'Только непрочитанные', onclick: () => { S.unread = !S.unread; S.page = 1; loadList(); } }, icon('eye')),
           h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Обновить', onclick: () => refresh() }, icon('refresh')),
-          h('button.icon-btn.sm.wm-m', { type: 'button', 'aria-label': 'Управление почтой', onclick: () => W.go('#/m/mail/admin') }, icon('settings')),
+          guest ? h('button.icon-btn.sm.wm-m', { type: 'button', 'aria-label': 'Почта на телефоне', onclick: () => phoneSheet() }, icon('phone'))
+            : h('button.icon-btn.sm.wm-m', { type: 'button', 'aria-label': 'Управление почтой', onclick: () => W.go('#/m/mail/admin') }, icon('settings')),
           h('button.icon-btn.sm.wm-m', { type: 'button', 'aria-label': 'Написать', onclick: () => compose() }, icon('edit'))),
         search,
         h('div.wm-rows', rows.length ? rows : h('p.wm-none', S.q ? 'Ничего не нашлось' : S.unread ? 'Непрочитанных нет' : 'Здесь пусто'),
@@ -143,7 +153,12 @@
     function renderRead() {
       const m = S.msg;
       if (!m) { read.replaceChildren(h('div.wm-empty', icon('mail'), h('span', 'Выбери письмо слева'))); return; }
-      const moveTo = S.folders.filter((f) => f.path !== S.folder && f.special !== '\\Drafts' && f.special !== '\\Sent');
+      const curF = S.folders.find((f) => f.path === S.folder) || {};
+      const inJunk = curF.special === '\\Junk', mine = curF.special === '\\Sent' || curF.special === '\\Drafts';
+      // в «Спам» и обратно — только через «Это спам / Не спам»: так фильтр учится на каждом таком письме
+      const moveTo = S.folders.filter((f) => f.path !== S.folder && !['\\Drafts', '\\Sent', '\\Junk'].includes(f.special) && !(inJunk && f.special === '\\Inbox'));
+      const spamBtn = inJunk ? h('button.btn.sm.wm-ham', { type: 'button', onclick: () => markSpam(false) }, icon('check'), h('span', 'Не спам'))
+        : mine ? null : h('button.icon-btn.sm.wm-spam', { type: 'button', 'aria-label': 'Это спам', title: 'Это спам — в «Спам», фильтр запомнит', onclick: () => markSpam(true) }, icon('alert'));
       const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Ещё действия', onclick: () => W.menu(more, [
         { icon: 'eye', label: 'Отметить непрочитанным', onClick: () => flag({ seen: false }, 'Отмечено непрочитанным') },
         ...moveTo.map((f) => ({ icon: FICON[f.special] || 'folder', label: 'В «' + f.name + '»', onClick: () => moveMsg(f.path, f.name) })),
@@ -164,7 +179,7 @@
           h('button.btn.sm', { type: 'button', onclick: () => compose(replyOf(m, false)) }, h('span', 'Ответить')),
           h('button.btn.sm.ghost', { type: 'button', onclick: () => compose(replyOf(m, true)) }, h('span', 'Всем')),
           h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Переслать', onclick: () => compose(forwardOf(m)) }, icon('right'), h('span.wm-hide-s', 'Переслать')),
-          h('div.spacer'), star,
+          h('div.spacer'), star, spamBtn,
           h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Удалить', onclick: () => delMsg() }, icon('trash')), more),
         h('div.wm-head', h('h2', m.subject || '(без темы)', m.spam ? h('span.badge.warn', 'похоже на спам') : null),
           h('div.wm-from', h('div.wm-av', (who(m.from[0]) || '?').trim()[0].toUpperCase()),
@@ -183,6 +198,39 @@
     async function moveMsg(path, name) {
       if (!(await act(() => api.post(base() + '/move' + q(), { uids: [S.msg.uid], to: path }), 'Перемещено в «' + name + '»'))) return;
       afterGone();
+    }
+    /** «Это спам» / «Не спам»: Rspamd учится на письме, письмо уезжает в «Спам» или во «Входящие» */
+    async function markSpam(spam) {
+      const r = await act(() => api.post(base() + '/spam' + q(), { uids: [S.msg.uid], spam }));
+      if (!r) return;
+      const why = r.failed ? ' — но фильтр не научился: Rspamd не ответил' : r.learned ? ' — фильтр запомнил' : r.short ? ' — письмо слишком короткое, фильтру не на чем учиться' : '';
+      W.toast((spam ? 'В «Спаме»' : 'Во «Входящих»') + why, r.failed ? 'bad' : 'ok');
+      afterGone();
+    }
+    /** настройки для почтовой программы на телефоне + новый пароль ящика (показывается один раз) */
+    function phoneSheet() {
+      const c = S.client || { imap: {}, smtp: { alt: {} } };
+      const cp = (v, what) => h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Копировать ' + what, onclick: () => W.copy(String(v), 'Скопировано: ' + what) }, icon('copy'));
+      const line = (k, v, what) => h('div.mail-kv', h('span', k), h('b.mono', String(v)), what ? cp(v, what) : null);
+      const pw = h('div.wm-pw',
+        h('p.faint.small', 'Пароль ящика хранится только в виде хеша — показать старый нельзя. Можно выдать новый: программы со старым паролем перестанут получать почту, пока его не заменишь.'),
+        h('button.btn', { type: 'button', onclick: async (e) => {
+          const btn = e.currentTarget;
+          if (!(await W.confirm('Выдать новый пароль?', 'Старый пароль ящика ' + S.box.display + ' перестанет работать сразу.', 'Новый пароль'))) return;
+          btn.disabled = true;
+          const r = await act(() => api.post(base() + '/password', {}));
+          if (!r) { btn.disabled = false; return; }
+          pw.replaceChildren(h('div.mail-pw', h('span', 'Новый пароль — сохрани его сейчас, второй раз не покажем:'), h('div.secret', h('span.mono', r.password), cp(r.password, 'пароль'))));
+        } }, icon('key'), 'Выдать новый пароль'));
+      W.sheet({ title: 'Почта на телефоне', body: [
+        h('p.muted.small', 'iPhone, Android (Gmail, FairEmail), Thunderbird, Outlook — выбери «другой» или «IMAP» и впиши:'),
+        h('div.mail-kvs',
+          h('div.section-title', 'Входящая почта (IMAP)'), line('Сервер', c.imap.host || '—', 'сервер'), line('Порт', c.imap.port || 993), h('div.mail-kv', h('span', 'Защита'), h('b', c.imap.security || 'SSL/TLS')),
+          h('div.section-title', 'Исходящая (SMTP)'), line('Сервер', c.smtp.host || '—', 'сервер'), line('Порт', c.smtp.port || 465),
+          h('div.mail-kv', h('span', 'Защита'), h('b', (c.smtp.security || 'SSL/TLS') + ' (или ' + (c.smtp.alt?.port || 587) + ' + ' + (c.smtp.alt?.security || 'STARTTLS') + ')')),
+          h('div.section-title', 'Вход'), line('Логин', S.box.addr, 'логин')),
+        pw],
+      actions: [{ label: 'Готово', kind: 'primary' }] });
     }
     async function delMsg() {
       const f = S.folders.find((x) => x.path === S.folder) || {};

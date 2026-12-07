@@ -62,6 +62,8 @@ export const config = {
   imapHost: get('WS_IMAP_HOST', '127.0.0.1'),
   dnsServers: get('WS_DNS_SERVERS', ''),
   mailSmtp: get('WS_MAIL_SMTP', '127.0.0.1:25'),
+  // контроллер Rspamd: обучение спам-фильтра кнопками «Спам / Не спам» (с 127.0.0.1 пароль не нужен)
+  mailRspamd: get('WS_MAIL_RSPAMD', 'http://127.0.0.1:11334'),
   mailPollMs: +get('WS_MAIL_POLL_MS', 60000),
   xrayMode: get('WS_XRAY', 'systemd'),
   xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),

@@ -1,4 +1,5 @@
-// Почта: домены, ящики, пересылки, DNS-записи — только владельцу (гостям раздел закрыт в access.js).
+// Почта: домены, ящики, пересылки, DNS-записи — только владельцу. Веб-почта — владельцу и гостям,
+// которым владелец отдал ящик (гость видит только свои ящики; белый список маршрутов — в access.js).
 import { fail } from '../lib/http.js';
 import { isGuest } from '../lib/access.js';
 import * as M from '../lib/mail.js';
@@ -22,11 +23,22 @@ export function registerMail(r) {
   r.del('/api/mail/aliases/:id', async (ctx) => { owner(ctx); await M.removeAlias(ctx.params.id, meta(ctx)); return { ok: true }; });
 
   /* ---------- веб-почта ---------- */
-  const box = (ctx) => { owner(ctx); return WM.boxOf(ctx.params.box); };
+  const box = (ctx) => {
+    const b = WM.boxOf(ctx.params.box);
+    if (isGuest(ctx.user) && b.user_id !== ctx.user.user_id) fail(404, 'Нет такого ящика');
+    return b;
+  };
   const folder = (ctx) => String(ctx.query.get('folder') || 'INBOX').slice(0, 300);
   const uid = (ctx) => { const u = +ctx.params.uid; if (!Number.isInteger(u) || u < 1) fail(400, 'Неверный номер письма'); return u; };
   const BIG = { limit: 40 << 20 };
-  r.get('/api/mail/web', (ctx) => { owner(ctx); const on = new Set(WM.notifyBoxes()); return { enabled: M.enabled(), boxes: M.overview().mailboxes.map((b) => ({ id: b.id, addr: b.addr, display: b.display, name: b.name, active: b.active, notify: on.has(b.id) })) }; });
+  r.get('/api/mail/web', (ctx) => {
+    const on = new Set(WM.notifyBoxes());
+    const guest = isGuest(ctx.user);
+    const list = guest ? M.guestBoxes(ctx.user.user_id) : M.overview().mailboxes;
+    // уведомления в Telegram идут владельцу — гостю переключатель не показываем
+    return { enabled: M.enabled(), guest, client: M.clientSettings(), boxes: list.map((b) => ({ id: b.id, addr: b.addr, display: b.display, name: b.name, active: b.active,
+      quota_mb: b.quota_mb, used: b.used, guest: b.guest || null, notify: guest ? null : on.has(b.id) })) };
+  });
   r.get('/api/mail/web/:box/folders', async (ctx) => ({ folders: await WM.folders(box(ctx)) }));
   r.get('/api/mail/web/:box/messages', async (ctx) => WM.messages(box(ctx), { folder: folder(ctx), page: ctx.query.get('page'), q: ctx.query.get('q'), unread: ctx.query.get('unread') === '1' }));
   r.get('/api/mail/web/:box/message/:uid', async (ctx) => WM.message(box(ctx), folder(ctx), uid(ctx)));
@@ -35,9 +47,12 @@ export function registerMail(r) {
   r.get('/api/mail/web/:box/raw/:uid', async (ctx) => { await WM.raw(box(ctx), folder(ctx), uid(ctx), ctx.res); });
   r.post('/api/mail/web/:box/flags', async (ctx) => { await WM.flags(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
   r.post('/api/mail/web/:box/move', async (ctx) => { await WM.move(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
+  r.post('/api/mail/web/:box/spam', async (ctx) => WM.spam(box(ctx), folder(ctx), ctx.body));
+  // новый пароль для почтовой программы на телефоне — показывается один раз (и владельцу, и гостю для своего ящика)
+  r.post('/api/mail/web/:box/password', async (ctx) => { const b = box(ctx); WM.drop(b.id); const r2 = await M.updateMailbox(b.id, { reset: true }, meta(ctx)); return { password: r2.password, addr: b.display, client: M.clientSettings() }; });
   r.post('/api/mail/web/:box/delete', async (ctx) => { await WM.remove(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
   r.post('/api/mail/web/:box/send', async (ctx) => WM.send(box(ctx), ctx.body), BIG);
   r.post('/api/mail/web/:box/draft', async (ctx) => WM.saveDraft(box(ctx), ctx.body), BIG);
   r.get('/api/mail/web/:box/draft/:uid', async (ctx) => WM.draft(box(ctx), uid(ctx)));
-  r.put('/api/mail/web/:box/notify', (ctx) => { box(ctx); WM.setNotify(ctx.params.box, !!ctx.body.on); return { ok: true }; });
+  r.put('/api/mail/web/:box/notify', (ctx) => { owner(ctx); box(ctx); WM.setNotify(ctx.params.box, !!ctx.body.on); return { ok: true }; });
 }
