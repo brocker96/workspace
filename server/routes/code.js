@@ -5,6 +5,13 @@ import * as G from '../lib/git.js';
 import { fail } from '../lib/http.js';
 import { getSetting, setSetting, logEvent } from '../lib/db.js';
 import { srcOf } from './files.js';
+import { guardUpgrade } from './term.js';
+import { rejectUpgrade } from '../lib/ws.js';
+import * as T from '../lib/tasks.js';
+import * as R from '../lib/runner.js';
+import * as L from '../lib/lsp.js';
+import * as S from '../lib/scaffold.js';
+import { real, norm } from '../lib/files.js';
 
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.nuxt', '.cache', '.idea', '.gradle', 'vendor', 'target', 'dist', 'build', '.terraform', '.mypy_cache', '.pytest_cache', '.tox', 'coverage']);
 const BIN = /\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|mp[34]|m4a|wav|ogg|flac|webm|mov|mkv|avi|zip|gz|tgz|bz2|xz|7z|rar|zst|jar|war|pdf|docx?|xlsx?|pptx?|odt|exe|dll|so|dylib|o|a|class|pyc|wasm|woff2?|ttf|otf|eot|sqlite3?|db|bin|iso|img|dmg|deb|rpm)$/i;
@@ -128,4 +135,67 @@ export function registerCode(r) {
     logEvent('git-clone', { ip: ctx.ip, ua: ctx.ua, detail: String(ctx.body.url).slice(0, 200) });
     return res;
   });
+
+  /* ---------- сборка и запуск ---------- */
+  r.get('/api/code/tasks', async (ctx) => {
+    local(ctx);
+    const t = await T.tasksOf(pth(ctx));
+    return { kinds: t.kinds, minecraft: t.minecraft, tasks: t.tasks.map(({ argv, ...x }) => ({ ...x, line: x.cmd || argv.join(' ') })), custom: T.customList(pth(ctx)), jobs: await T.jobs(pth(ctx)), lsp: L.available() };
+  });
+  r.put('/api/code/tasks', (ctx) => { local(ctx); return { custom: T.customSave(pth(ctx), ctx.body.custom) }; });
+  r.post('/api/code/run', async (ctx) => {
+    local(ctx);
+    const b = ctx.body;
+    const res = await T.start({ path: pth(ctx), task: b.task, file: b.file, cmd: b.cmd, cols: b.cols, rows: b.rows });
+    logEvent('code-run', { ip: ctx.ip, ua: ctx.ua, detail: pth(ctx) + ' ' + (b.task || b.file || b.cmd || '').toString().slice(0, 100) });
+    return res;
+  });
+  r.get('/api/code/jobs', async (ctx) => ({ jobs: await T.jobs(ctx.query.get('path')) }));
+  r.post('/api/code/jobs/:id/stop', async (ctx) => { await R.kill(ctx.params.id, ctx.body && ctx.body.force ? 'KILL' : 'INT'); return { ok: true }; });
+  r.del('/api/code/jobs/:id', async (ctx) => { const j = R.get(ctx.params.id); if (j && j.running) fail(409, 'Задача ещё идёт'); await R.forget(ctx.params.id); return { ok: true }; });
+  r.get('/api/code/artifacts', async (ctx) => { local(ctx); return { artifacts: await T.artifacts(pth(ctx)) }; });
+  r.post('/api/code/unzip', async (ctx) => { local(ctx); return T.unzip(ctx.body.zip, ctx.body.dest); });
+  r.post('/api/code/scaffold', async (ctx) => {
+    local(ctx);
+    const res = await S.create(ctx.body);
+    logEvent('code-scaffold', { ip: ctx.ip, ua: ctx.ua, detail: res.path });
+    return res;
+  });
+  r.get('/api/code/scaffold/versions', async () => S.versions());
+}
+
+/** WebSocket: /api/code/job?id= — вывод и ввод задачи; /api/code/lsp?path= — языковой сервер Java */
+export function codeUpgrade(req, socket, head) {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/api/code/job' && url.pathname !== '/api/code/lsp') return rejectUpgrade(socket, 404, 'Not Found');
+  const ws = guardUpgrade(req, socket, head);
+  if (!ws) return;
+  const err = (e) => { ws.json({ t: 'error', code: e.code || null, msg: e.status ? e.message : 'Ошибка на сервере' }); if (!e.status) console.error(e); ws.close(4000, 'error'); };
+  if (url.pathname === '/api/code/lsp') {
+    real(url.searchParams.get('path') || '/').then((dir) => L.connect(dir, ws)).catch(err);
+    return;
+  }
+  const id = url.searchParams.get('id') || '';
+  (async () => {
+    // подписка до повтора буфера: так не теряется ни байта между ними
+    const early = [];
+    let live = false, synced = false, exitMsg = null;
+    // вывод до снимка буфера уже в нём; после снимка — копим, пока не отправим снимок
+    const offOut = R.on('out', id, (d) => { if (live) ws.send(d); else if (synced) early.push(d); });
+    const offExit = R.on('exit', id, (m) => { exitMsg = m; if (live) ws.json({ t: 'exit', code: m.code, signal: m.signal }); });
+    ws.on('close', () => { offOut(); offExit(); });
+    const { data, job } = await R.attach(id, () => { synced = true; });
+    if (!job) { ws.json({ t: 'error', code: 'gone', msg: 'Задача уже удалена' }); ws.close(4004, 'gone'); return; }
+    ws.json({ t: 'ready', job: { ...job, ...(job.meta || {}) } });
+    if (data.length) ws.send(data);
+    for (const d of early) ws.send(d);
+    live = true;
+    if (!job.running || exitMsg) ws.json({ t: 'exit', code: exitMsg ? exitMsg.code : job.code, signal: exitMsg ? exitMsg.signal : job.signal });
+    ws.on('message', (m, binary) => {
+      if (binary) { R.input(id, m).catch(() => {}); return; }
+      let o; try { o = JSON.parse(m); } catch { return; }
+      if (o.t === 'input') R.input(id, String(o.data || '')).catch(() => {});
+      else if (o.t === 'stop') R.kill(id, o.force ? 'KILL' : 'INT').catch(() => {});
+    });
+  })().catch(err);
 }

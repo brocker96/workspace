@@ -8,7 +8,7 @@ import { registerMonitor } from './routes/monitor.js';
 import { registerVault } from './routes/vault.js';
 import { registerFiles, serveShare } from './routes/files.js';
 import { registerTerm, handleUpgrade } from './routes/term.js';
-import { registerCode } from './routes/code.js';
+import { registerCode, codeUpgrade } from './routes/code.js';
 import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 
@@ -65,7 +65,7 @@ const server = http.createServer(async (req, res) => {
 // WebSocket терминала
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
-  try { handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
+  try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
 });
 
 server.listen(config.port, config.host, () => {
