@@ -213,6 +213,40 @@ const MIGRATIONS = [
      created INTEGER NOT NULL,
      UNIQUE (domain_id, local)
    );`,
+  // 11 — заметки: markdown, папки, теги из текста, связи [[…]], ежедневные, шифрование ключом хранилища, версии
+  `CREATE TABLE notes (
+     id INTEGER PRIMARY KEY,
+     title TEXT NOT NULL,
+     key TEXT NOT NULL,                  -- название в нижнем регистре: по нему находятся ссылки [[…]]
+     body TEXT NOT NULL DEFAULT '',      -- у зашифрованной — JSON {iv, ct}, сервер текста не видит
+     folder TEXT NOT NULL DEFAULT '',
+     tags TEXT NOT NULL DEFAULT '[]',
+     pinned INTEGER NOT NULL DEFAULT 0,
+     day TEXT,                           -- YYYY-MM-DD у ежедневной заметки
+     enc INTEGER NOT NULL DEFAULT 0,
+     rev INTEGER NOT NULL DEFAULT 1,
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL,
+     deleted INTEGER
+   );
+   CREATE INDEX notes_key ON notes(key);
+   CREATE INDEX notes_folder ON notes(folder);
+   CREATE TABLE note_links (
+     src INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+     key TEXT NOT NULL,
+     PRIMARY KEY (src, key)
+   );
+   CREATE INDEX note_links_key ON note_links(key);
+   CREATE TABLE note_versions (
+     id INTEGER PRIMARY KEY,
+     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL,
+     enc INTEGER NOT NULL DEFAULT 0,
+     ts INTEGER NOT NULL
+   );
+   CREATE INDEX note_versions_note ON note_versions(note_id, ts);
+   CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

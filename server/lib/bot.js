@@ -5,6 +5,7 @@ import { logEvent } from './db.js';
 import * as M from './monitor.js';
 import * as sys from './system.js';
 import * as V from './vpn.js';
+import * as N from './notes.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -13,7 +14,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -140,7 +141,8 @@ function vpnButtons() {
 }
 const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: await vpnText(), parse_mode: 'HTML', reply_markup: keyboard(vpnButtons()) }).catch(() => {});
 
-const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n\n' +
+const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n' +
+  'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
 
 async function command(chat, cmd) {
@@ -152,6 +154,11 @@ async function command(chat, cmd) {
     case 'top': return send(chat, await topText());
     case 'vpn': return send(chat, await vpnText(), { buttons: vpnButtons() });
     case 'summary': return send(chat, M.buildSummary());
+    case 'today': {
+      const n = N.daily();
+      const text = n.enc ? '🔒 Заметка дня зашифрована — открой её в Workspace' : n.body.trim() || '(пока пусто)';
+      return send(chat, '📅 <b>' + esc(n.title) + '</b>\n\n' + esc(text.length > 3500 ? text.slice(0, 3500) + '…' : text));
+    }
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
   }
@@ -164,7 +171,10 @@ async function handle(u) {
     if (!isAllowedChat(chat)) { if (/^\/start\b/.test(text)) await stranger(chat, msg.from); return; }
     const m = /^\/(\w+)(?:@\w+)?/.exec(text);
     if (m) return command(chat, m[1].toLowerCase());
-    return send(chat, 'Пока я понимаю только команды — /help. Скоро сюда можно будет кидать заметки и задачи 😉');
+    // обычный текст — в заметки («Входящие»); кнопка переносит его в заметку дня
+    const n = text ? N.fromTelegram(text) : null;
+    if (!n) return send(chat, 'Пришли текст — сохраню его в заметки. /help — что ещё я умею.');
+    return send(chat, '📝 В заметках, во «Входящих»: <b>' + esc(n.title) + '</b>', { silent: true, buttons: [[{ text: '📅 В заметку дня', data: 'nd:' + n.id }]] });
   }
   if (u.callback_query) {
     const q = u.callback_query, chat = q.message && q.message.chat && q.message.chat.id;
@@ -180,6 +190,18 @@ const checkIdOf = (key) => { const m = /^(?:check|ssl|svc):(\d+)$/.exec(key); re
 
 async function callback(q, chat, data) {
   let m;
+  if ((m = /^nd:(\d+)$/.exec(data))) {
+    let src; try { src = N.get(+m[1]); } catch { return 'Заметки уже нет'; }
+    if (src.deleted) return 'Заметка уже в корзине';
+    const day = N.daily();
+    if (day.enc) return 'Заметка дня зашифрована — дописать в неё отсюда нельзя';
+    const time = new Intl.DateTimeFormat('ru-RU', { timeZone: M.getMonitorSettings().tz, hour: '2-digit', minute: '2-digit' }).format(Date.now());
+    N.update(day.id, { body: day.body.replace(/\s*$/, '') + '\n\n- ' + time + ' ' + src.body.replace(/\n/g, '\n  ') + '\n' });
+    N.remove(src.id, { forever: true });
+    await editKeyboard(q, []);
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '📅 Дописал в заметку дня (' + day.title + ')' }).catch(() => {});
+    return '📅 В заметке дня';
+  }
   if ((m = /^m:(\d+):(.+)$/.exec(data))) {
     const until = M.mute(m[2], +m[1]);
     await editKeyboard(q, [[{ text: '🔔 Включить снова', data: 'um:' + m[2] }]]);

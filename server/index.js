@@ -18,6 +18,8 @@ import { registerGuests } from './routes/guests.js';
 import { registerVpn, serveSub } from './routes/vpn.js';
 import { startVpn } from './lib/vpn.js';
 import { registerMail } from './routes/mail.js';
+import { registerNotes } from './routes/notes.js';
+import { startNotes } from './lib/notes.js';
 import { startMail } from './lib/mail.js';
 import { startWebmail } from './lib/webmail.js';
 
@@ -32,6 +34,7 @@ registerServers(r);
 registerGuests(r);
 registerVpn(r);
 registerMail(r);
+registerNotes(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -92,6 +95,7 @@ server.listen(config.port, config.host, () => {
   startVpn();
   startMail();
   startWebmail();
+  startNotes();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {
