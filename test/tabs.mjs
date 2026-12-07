@@ -39,28 +39,39 @@ try {
   await page.locator('.c-ed:not([hidden]) .ce-input').click();
   await page.keyboard.type('# правка');
   let t = await tabs();
-  await ok(t.length === 1 && /Код · proj/.test(t[0]) && t[0].startsWith('*'), 'вкладка «Код · proj»: ' + JSON.stringify(t));
-  // мониторинг и терминал — новые вкладки, код жив
+  await ok(t.length === 0 && (await page.title()).startsWith('Код'), 'одна вкладка «Код» — полоски нет: ' + JSON.stringify(t));
+  // в «Коде» несохранённая правка — мониторинг открывается рядом, а не на месте кода; терминал — Ctrl+клик (новая вкладка)
   await page.click('.side-nav [data-id="monitor"]');
   await page.waitForFunction(() => document.title.startsWith('Мониторинг'));
-  await page.click('.side-nav [data-id="terminal"]');
+  t = await tabs();
+  await ok(t.length === 2 && /^Код · proj/.test(t[0]) && t[1].startsWith('*Мониторинг'), 'несохранённый «Код» не заменён — мониторинг рядом: ' + JSON.stringify(t));
+  await page.click('.side-nav [data-id="terminal"]', { modifiers: ['Control'] });
   await page.waitForFunction(() => document.title.startsWith('Терминал'));
   t = await tabs();
-  await ok(t.length === 3 && t[2].startsWith('*Терминал'), 'три вкладки: ' + JSON.stringify(t));
+  await ok(t.length === 3 && t[2].startsWith('*Терминал'), 'Ctrl+клик — новая вкладка: ' + JSON.stringify(t));
   await page.keyboard.press('Alt+1');
   await page.waitForFunction(() => document.title.startsWith('Код'));
   await ok(await page.evaluate(() => document.querySelector('.c-page') === window.__codePage && document.querySelector('.c-page').isConnected), 'Alt+1 вернул тот же экран «Кода» (не пересоздан)');
   await ok(/# правка/.test(await page.locator('.c-ed:not([hidden]) .ce-input').inputValue()), 'несохранённая правка на месте');
   await ok(await page.evaluate(() => [...document.querySelectorAll('.pane')].filter((p) => !p.hidden).length === 1), 'видна одна панель, остальные спрятаны');
-  // предпросмотр: главная, затем настройки — встают на одно место
+  // обычные переходы не плодят вкладки: терминал → главная → настройки → заметки встают на одно место
   await page.keyboard.press('Alt+3');
   await page.waitForFunction(() => document.title.startsWith('Терминал'));
   await page.click('.side-top a');
   await page.waitForFunction(() => document.title.startsWith('Главная'));
+  await page.click('.side-nav [data-id="notes"]');
+  await page.waitForFunction(() => document.title.startsWith('Заметки'));
   await page.goto(BASE + '/#/settings');
   await page.waitForFunction(() => document.title.startsWith('Настройки'));
   t = await tabs();
-  await ok(t.length === 4 && t[3] === '*~Настройки', 'главная и настройки — одна вкладка-предпросмотр: ' + JSON.stringify(t));
+  await ok(t.length === 3 && t[2] === '*Настройки', 'переходы открываются в текущей вкладке: ' + JSON.stringify(t));
+  // уже открытый раздел — переключение на его вкладку, а не дубль
+  await page.click('.side-nav [data-id="monitor"]');
+  await page.waitForFunction(() => document.title.startsWith('Мониторинг'));
+  t = await tabs();
+  await ok(t.length === 3 && t[1].startsWith('*Мониторинг') && t[2] === 'Настройки', 'открытый раздел — переход на его вкладку: ' + JSON.stringify(t));
+  await page.keyboard.press('Alt+3');
+  await page.waitForFunction(() => document.title.startsWith('Настройки'));
   // клавиши в скрытом «Коде» не срабатывают: Ctrl+P не открывает его быстрый переход
   await page.keyboard.press('Control+p');
   await page.waitForTimeout(200);
@@ -70,7 +81,7 @@ try {
   await page.reload();
   await page.waitForFunction(() => document.title.startsWith('Мониторинг'));
   t = await tabs();
-  await ok(t.length === 3 && t.some((x) => /^\*Мониторинг/.test(x)) && t.some((x) => /^Код/.test(x)), 'после перезагрузки вкладки на месте: ' + JSON.stringify(t));
+  await ok(t.length === 3 && t.some((x) => /^\*Мониторинг/.test(x)) && t.some((x) => /^Код/.test(x)) && t.some((x) => /Настройки/.test(x)), 'после перезагрузки вкладки на месте: ' + JSON.stringify(t));
   await page.keyboard.press('Alt+1');
   await page.locator('.c-tab', { hasText: 'app.py' }).waitFor();
   await ok(true, 'вкладка «Код» поднялась по требованию с открытым проектом');
@@ -79,7 +90,7 @@ try {
   await page.waitForFunction(() => !document.title.startsWith('Код'));
   t = await tabs();
   await ok(t.length === 2 && !t.some((x) => /Код/.test(x)), 'вкладка закрыта, открыта соседняя: ' + JSON.stringify(t));
-  // + открывает раздел в новой вкладке даже из предпросмотра
+  // + открывает раздел в новой вкладке
   await page.goto(BASE + '/#/');
   await page.waitForFunction(() => document.title.startsWith('Главная'));
   const before = (await tabs()).length;

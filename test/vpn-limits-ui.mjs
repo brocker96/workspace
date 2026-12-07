@@ -132,7 +132,7 @@ try {
   const link = await page.locator('.g-link code').textContent();
   const gl = (await own.api('GET', 'guests')).guests[0];
   ok(gl.vpn.max === 2 && gl.vpn.limit === 30 * GB, 'приглашение с VPN: 2 устройства, 30 ГБ в месяц');
-  const token = new URL(link.replace('#/', '')).searchParams.get('token');
+  const token = link.trim().split('/i/')[1];
   let r = await g.api('POST', 'invite/start', { token, password: 'friend strong password' });
   await g.api('POST', 'invite/finish', { ticket: r.ticket, code: code(r.secret) });
   const gctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });

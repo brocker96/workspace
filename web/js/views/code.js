@@ -629,7 +629,7 @@
       } else if (dir) { await openProject(src, dir); history.replaceState(null, '', '#/m/code'); }
       else paint();
     })();
-    return { el: page, title: 'Код', tabTitle: () => (C.project ? C.project.name : ''), tabBusy: () => !!(C.run && C.run.running()),
+    return { el: page, title: 'Код', tabTitle: () => (C.project ? C.project.name : ''), tabBusy: () => !!(C.run && C.run.running()) || W.codeDirty(),
       onShow: () => { fitVh(); if (C.active && C.active.ed) requestAnimationFrame(() => C.active.ed.refresh()); if (C.run) requestAnimationFrame(() => C.run.fit()); },
       destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey, true); document.body.classList.remove('t-kb'); } };
   };

@@ -1256,7 +1256,6 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
 .wtab { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; max-width: 240px; padding: 0 4px 0 12px; border-radius: 11px; border: 1px solid var(--line); background: rgba(3, 6, 16, .5); color: var(--text-2); font-size: 13px; font-weight: 550; cursor: pointer; user-select: none; transition: border-color .15s, background .15s, color .15s; }
 .wtab:hover { color: var(--text); border-color: var(--line-2); }
 .wtab.on { color: #fff; background: rgba(59, 130, 246, .16); border-color: rgba(96, 165, 250, .45); box-shadow: 0 6px 18px -10px rgba(59, 130, 246, .8); }
-.wtab.preview > .ellipsis { font-style: italic; opacity: .85; }
 .wtab > .ic { width: 15px; height: 15px; flex: none; }
 .wtab-dot { width: 7px; height: 7px; border-radius: 50%; background: #fbbf24; flex: none; animation: cr-pulse 1.2s infinite; }
 .wtab-x { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--faint); cursor: pointer; padding: 0; flex: none; }
