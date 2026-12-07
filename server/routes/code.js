@@ -140,7 +140,7 @@ export function registerCode(r) {
   r.get('/api/code/tasks', async (ctx) => {
     local(ctx);
     const t = await T.tasksOf(pth(ctx));
-    return { kinds: t.kinds, minecraft: t.minecraft, tasks: t.tasks.map(({ argv, ...x }) => ({ ...x, line: x.cmd || argv.join(' ') })), custom: T.customList(pth(ctx)), jobs: await T.jobs(pth(ctx)), lsp: L.available() };
+    return { root: t.dir, kinds: t.kinds, minecraft: t.minecraft, tasks: t.tasks.map(({ argv, ...x }) => ({ ...x, line: x.cmd || argv.join(' ') })), custom: T.customList(pth(ctx)), jobs: await T.jobs(pth(ctx)), lsp: L.available() };
   });
   r.put('/api/code/tasks', (ctx) => { local(ctx); return { custom: T.customSave(pth(ctx), ctx.body.custom) }; });
   r.post('/api/code/run', async (ctx) => {

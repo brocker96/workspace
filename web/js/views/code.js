@@ -12,9 +12,9 @@
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const MOD = mac ? '⌘' : 'Ctrl+';
 
-  const C = { project: null, tabs: [], active: null, tree: new Map(), open: new Set(['']), side: 'tree', files: null, git: null, search: null, sideOpen: false };
+  const C = { project: null, tabs: [], active: null, tree: new Map(), open: new Set(['']), side: 'tree', files: null, git: null, search: null, sideOpen: false, run: null, lsp: null };
   let ui = null;
-  W.codeReset = () => { C.tabs.forEach((t) => t.ed && t.ed.destroy()); Object.assign(C, { project: null, tabs: [], active: null, tree: new Map(), open: new Set(['']), files: null, git: null, search: null }); };
+  W.codeReset = () => { C.tabs.forEach((t) => t.ed && t.ed.destroy()); if (C.run) C.run.reset(); if (C.lsp) C.lsp.close(); C.run = null; C.lsp = null; Object.assign(C, { project: null, tabs: [], active: null, tree: new Map(), open: new Set(['']), files: null, git: null, search: null }); };
   W.codeDirty = () => C.tabs.some((t) => t.dirty);
   addEventListener('beforeunload', (e) => { if (W.codeDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -45,6 +45,7 @@
     try { saved = (await api.post('code/projects', { src, path, name })).projects[0]; } catch (e) { bad(e); return; }
     C.project = saved;
     C.side = 'tree';
+    initRun();
     paint();
   }
   async function closeProject() {
@@ -63,9 +64,12 @@
       t = { kind: 'file', rel, name: posix.base(rel), lang: W.hl.langOf(rel), mtime: r.mtime, saved: r.text.replace(/\r\n?/g, '\n'), crlf: /\r\n/.test(r.text), dirty: false };
       t.el = h('div.c-ed');
       t.ed = new W.CodeEditor(t.el, { text: r.text, lang: t.lang, label: rel,
-        onChange: () => { const d = t.ed.value !== t.saved; if (d !== t.dirty) { t.dirty = d; paintTabs(); } paintStatus(); },
-        onSave: () => save(t), onCursor: (c) => { t.cur = c; paintStatus(); } });
+        onChange: () => { const d = t.ed.value !== t.saved; if (d !== t.dirty) { t.dirty = d; paintTabs(); } paintStatus(); if (t.java && C.lsp) C.lsp.change(t.rel, t.ed.value); },
+        onSave: () => save(t), onCursor: (c) => { t.cur = c; paintStatus(); },
+        ...(t.lang === 'java' ? javaOpts(t) : {}) });
       C.tabs.push(t);
+      if (t.lang === 'java') attachJava(t);
+      if (t.name === 'plugin.yml') checkYml(t);
     }
     activate(t);
     if (at) requestAnimationFrame(() => t.ed.goTo(at.line, at.col || 0, at.len || 0));
@@ -88,10 +92,11 @@
     const i = C.tabs.indexOf(t);
     C.tabs.splice(i, 1);
     if (t.ed) t.ed.destroy();
+    if (t.java && C.lsp) C.lsp.closeDoc(t.rel);
     if (C.active === t) C.active = C.tabs[i] || C.tabs[i - 1] || null;
     if (C.active) activate(C.active); else { paintTabs(); paintStage(); paintStatus(); }
   }
-  async function save(t = C.active, force) {
+  async function save(t = C.active, force, quiet) {
     if (!t || t.kind !== 'file') return;
     const text = t.crlf ? t.ed.value.replace(/\n/g, '\r\n') : t.ed.value;
     const snapshot = t.ed.value;
@@ -99,7 +104,9 @@
       const r = await call(() => api.put('files/text', { path: full(t.rel), text, mtime: force ? null : t.mtime, ...(C.project.src !== 'local' ? { src: C.project.src } : {}) }));
       t.mtime = r.mtime; t.saved = snapshot; t.dirty = t.ed.value !== snapshot;
       paintTabs(); paintStatus();
-      W.toast('Сохранено', 'ok');
+      if (!quiet) W.toast('Сохранено', 'ok');
+      if (t.java && C.lsp) C.lsp.saved(t.rel);
+      if (t.name === 'plugin.yml') checkYml(t);
       if (C.git) loadGit();
     } catch (e) {
       if (e.code === 'conflict') {
@@ -118,6 +125,63 @@
       t.saved = t.ed.value; t.mtime = r.mtime; t.dirty = false;
       paintTabs(); paintStatus();
     } catch (e) { bad(e); }
+  }
+
+  /* ---------- сборка и запуск ---------- */
+  function initRun() {
+    C.run = W.codeRunner({
+      project: () => C.project, fullPath: full, openFile: (rel, at) => openFile(rel, at),
+      activeRel: () => (C.active && C.active.kind === 'file' ? C.active.rel : null),
+      saveAll: async () => { for (const t of C.tabs.filter((x) => x.dirty)) await save(t, false, true); },
+      onChange: () => { paintStatus(); paintRunBtn(); },
+    });
+    if (C.project.src === 'local') C.run.load();
+  }
+  function paintRunBtn() {
+    if (!ui || !ui.runBtn || !C.run) return;
+    const t = C.run.mainLabel() + ' (F5)';
+    ui.runBtn.title = t; ui.runBtn.setAttribute('aria-label', t);
+    const n = C.run.running();
+    ui.runBtn.classList.toggle('busy', n > 0);
+  }
+
+  /* ---------- Java: языковой сервер ---------- */
+  function javaOpts(t) {
+    return {
+      complete: (off) => (C.lsp && C.lsp.ready() && t.java ? C.lsp.complete(t.rel, t.ed.pos(off)) : Promise.resolve(null)),
+      onDefinition: async (off) => {
+        if (!C.lsp || !C.lsp.ready()) return W.toast(C.lsp ? 'Языковой сервер ещё запускается…' : 'Подсказки Java работают в проектах Maven/Gradle на этом сервере');
+        const r = await C.lsp.definition(t.rel, t.ed.pos(off));
+        if (!r) return W.toast('Определение не найдено');
+        if (r.rel != null) return openFile(r.rel, { line: r.line + 1, col: r.col });
+        const cls = decodeURIComponent((/([\w$]+)\.class/.exec(r.uri) || [, ''])[1]);
+        W.toast('Это из библиотеки' + (cls ? ': ' + cls : '') + ' — исходников нет в проекте');
+      },
+      onFormat: async () => {
+        if (!C.lsp || !C.lsp.ready()) return W.toast('Форматирование — через языковой сервер, он ещё не готов');
+        const edits = await C.lsp.format(t.rel, 4);
+        if (edits && edits.length) t.ed.applyEdits(edits); else W.toast('Уже красиво ✨');
+      },
+      onDiag: (d) => W.toast(d.message, d.severity === 1 ? 'bad' : ''),
+    };
+  }
+  async function attachJava(t) {
+    const info = C.run && await C.run.load();
+    if (!info || !info.lsp || !info.kinds.some((k) => k === 'maven' || k === 'gradle')) return;
+    if (!C.lsp) C.lsp = new W.CodeLsp(C.project.path, {
+      onState: () => paintStatus(),
+      onDiag: (rel) => { const x = tabOf(rel); if (x && x.ed) x.ed.setDiagnostics(C.lsp.diags.get(rel)); paintStatus(); },
+    });
+    if (!C.tabs.includes(t)) return;
+    t.java = true;
+    C.lsp.open(t.rel, t.ed.value);
+    if (C.lsp.diags.has(t.rel)) t.ed.setDiagnostics(C.lsp.diags.get(t.rel));
+  }
+  async function checkYml(t) {
+    if (!C.files) { try { C.files = (await call(() => api.get('code/files?path=' + enc(C.project.path) + srcQ()))).files; } catch { C.files = null; } }
+    t.ed.setDiagnostics(W.mcCheckYml(t.ed.value, C.files));
+    t.ymlCount = t.ed.diags.length;
+    paintStatus();
   }
 
   /* ---------- дерево файлов ---------- */
@@ -170,6 +234,8 @@
     const dir = it.dir ? rel : posix.dir('/' + rel).slice(1);
     W.menu(anchor, [
       !it.dir ? { icon: 'edit', label: 'Открыть', onClick: () => openFile(rel) } : null,
+      !it.dir && C.run && C.project.src === 'local' && /\.(py|js|mjs|cjs|ts|sh|java|rb|php|lua|pl|go|jar)$/i.test(rel) ? { icon: 'play', label: 'Запустить', onClick: () => C.run.runFile(rel) } : null,
+      it.dir && C.run ? { icon: 'upload', label: 'Загрузить сюда файлы / zip', onClick: () => C.run.upload(rel, refreshTree) } : null,
       { icon: 'file', label: 'Новый файл здесь', onClick: () => createSheet(dir, false) },
       { icon: 'folder', label: 'Новая папка здесь', onClick: () => createSheet(dir, true) },
       '-',
@@ -544,6 +610,8 @@
       else if (mod && e.shiftKey && (e.code === 'KeyF')) { e.preventDefault(); setSide(true, 'search'); }
       else if (mod && e.shiftKey && (e.code === 'KeyG')) { e.preventDefault(); setSide(true, 'git'); }
       else if (mod && (e.key === 's' || e.key === 'ы')) { e.preventDefault(); if (!e.target.closest || !e.target.closest('.ce')) save(); }
+      else if (e.key === 'F5' && C.run && C.project.src === 'local') { e.preventDefault(); C.run.runMain(); }
+      else if (mod && e.code === 'Backquote' && C.run) { e.preventDefault(); C.run.openPanel(!C.run.isOpen()); }
       else if (e.altKey && (e.code === 'KeyW')) { e.preventDefault(); if (C.active) closeTab(C.active); }
       else if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const t = C.tabs[+e.code.slice(5) - 1]; if (t) { e.preventDefault(); activate(t); } }
     };
@@ -578,10 +646,13 @@
       h('button.icon-btn.sm.c-sidebtn', { type: 'button', 'aria-label': 'Панель проекта', onclick: () => setSide(!C.sideOpen) }, icon('menu')),
       h('button.c-proj', { type: 'button', title: C.project.path, onclick: (e) => projectMenu(e.currentTarget) }, icon(C.project.src === 'local' ? 'folder' : 'server'), h('b.ellipsis', C.project.name), icon('down', 'c-ic-sm')),
       ui.tabs,
+      C.project.src === 'local' ? [
+        ui.runBtn = h('button.icon-btn.sm.c-run', { type: 'button', onclick: () => C.run.runMain() }, icon('play')),
+        h('button.icon-btn.sm', { type: 'button', title: 'Задачи: сборка, запуск, тесты', 'aria-label': 'Задачи', onclick: (e) => C.run.menu(e.currentTarget) }, icon('zap'))] : null,
       h('button.icon-btn.sm', { type: 'button', title: 'Перейти к файлу (' + MOD + 'P)', 'aria-label': 'Перейти к файлу', onclick: quickOpen }, icon('search')),
       h('button.icon-btn.sm', { type: 'button', title: 'Сохранить (' + MOD + 'S)', 'aria-label': 'Сохранить', onclick: () => save() }, icon('check')));
-    page.append(head, h('div.c-body', ui.side, h('div.c-scrim', { onclick: () => setSide(false) }), h('div.c-main.glass', ui.stage, ui.status), ), ui.keys);
-    paintSide(); paintTabs(); paintStage(); paintStatus(); paintKeys();
+    page.append(head, h('div.c-body', ui.side, h('div.c-scrim', { onclick: () => setSide(false) }), h('div.c-main.glass', ui.stage, C.run ? C.run.panel() : null, ui.status), ), ui.keys);
+    paintSide(); paintTabs(); paintStage(); paintStatus(); paintKeys(); paintRunBtn();
     if (C.project.src === 'local' && !C.git) loadGit();
   }
   function setSide(open, panel) {
@@ -635,10 +706,22 @@
     const G = C.git && C.git.repo ? C.git : null;
     const parts = [];
     if (G) parts.push(h('button.c-sb', { type: 'button', onclick: () => setSide(true, 'git') }, icon('git', 'c-ic-sm'), G.branch + (G.files.length ? ' · ' + G.files.length : '')));
+    if (C.run && C.project.src === 'local') {
+      const n = C.run.running();
+      parts.push(h('button.c-sb' + (n ? '.c-busy' : ''), { type: 'button', title: 'Панель «Вывод» (' + MOD + '`)', onclick: () => C.run.openPanel(!C.run.isOpen()) }, icon(n ? 'play' : 'terminal', 'c-ic-sm'), n ? 'идёт ' + n : 'Вывод'));
+    }
+    if (C.lsp) {
+      const L = C.lsp, pr = L.problems();
+      const st = L.state === 'ready' ? (L.status && /import|build|init|search/i.test(L.status) ? 'Java · ' + L.status.slice(0, 40) : 'Java') : L.state === 'starting' ? 'Java · запускаю…' : L.state === 'error' ? 'Java · недоступно' : 'Java · нет связи';
+      parts.push(h('button.c-sb.c-lsp.' + L.state, { type: 'button', title: L.state === 'error' ? L.status : 'Языковой сервер Java (Eclipse JDT LS). Нажми, чтобы перезапустить', onclick: async () => { if (L.state !== 'ready' || await W.confirm('Перезапустить языковой сервер Java?', 'Подсказки пропадут на минуту, пока он заново прочитает проект.', 'Перезапустить')) L.restart(); } }, h('i.c-ldot'), st));
+      if (pr.e || pr.w) parts.push(h('button.c-sb', { type: 'button', title: 'К следующей проблеме (F8)', onclick: () => { const e2 = ed(); if (e2) { e2.focus(); e2.nextDiag(1); } } }, pr.e ? h('span.c-perr', '⨯ ' + pr.e) : null, pr.w ? h('span.c-pwarn', '⚠ ' + pr.w) : null));
+    }
+    if (t && t.ymlCount) parts.push(h('button.c-sb', { type: 'button', onclick: () => t.ed.nextDiag(1) }, h('span.c-perr', '⨯ ' + t.ymlCount + ' в plugin.yml')));
     if (t && t.kind === 'file') {
       const sel = h('select.c-lang', { 'aria-label': 'Язык подсветки', onchange: (e) => { t.lang = e.target.value; t.ed.setLang(t.lang); paintTabs(); } },
         Object.entries(W.hl.names).map(([k, n]) => h('option', { value: k, selected: k === t.lang }, n)));
       const c = t.cur || { line: 1, col: 1, sel: 0, lines: t.ed.lines.length };
+      if (t.lang === 'java' && C.run && C.run.info() && C.run.info().minecraft) parts.push(h('button.c-sb', { type: 'button', title: 'Шаблоны кода Bukkit/Velocity', onclick: (e) => W.mcSnippets(e.currentTarget, t.ed, /velocity/.test(t.ed.value)) }, icon('cube', 'c-ic-sm'), 'Шаблоны'));
       parts.push(h('span.c-grow'), t.dirty ? h('span.c-dirty', '● не сохранено') : h('span.muted.hide-phone', 'сохранено'),
         h('button.c-sb', { type: 'button', title: 'Перейти к строке (' + MOD + 'G)', onclick: () => t.ed.askLine() }, 'Стр ' + c.line + ', кол ' + c.col + (c.sel ? ' (' + c.sel + ')' : '')),
         h('span.muted.hide-phone', (W.hl.conf(t.lang).tabs ? 'Tab' : (W.hl.conf(t.lang).indent || 2) + ' пробела') + ' · ' + (t.crlf ? 'CRLF' : 'LF')), sel);
@@ -660,6 +743,11 @@
       { icon: 'folder', label: 'Открыть в «Файлах»', onClick: () => W.go('#/m/files/browse?path=' + enc(C.project.path) + (C.project.src !== 'local' ? '&src=' + enc(C.project.src) : '')) },
       C.project.src === 'local' ? { icon: 'git', label: 'Автор коммитов…', onClick: identitySheet } : null,
       '-',
+      C.project.src === 'local' ? { icon: 'zap', label: 'Свои команды запуска…', onClick: () => C.run.customSheet() } : null,
+      C.project.src === 'local' ? { icon: 'package', label: 'Собранные файлы (jar)…', onClick: () => C.run.artifactsSheet() } : null,
+      { icon: 'download', label: 'Скачать проект (zip)', onClick: () => C.run.downloadZip() },
+      { icon: 'upload', label: 'Загрузить файлы или zip…', onClick: () => C.run.upload('', refreshTree) },
+      '-',
       { icon: 'layers', label: 'Другой проект…', onClick: closeProject },
     ]);
   }
@@ -668,10 +756,11 @@
   function homeView() {
     const box = h('div.c-home');
     const listEl = h('div.c-projects', h('div.c-empty', h('span.spin')));
-    box.append(h('div.page-head', h('div', h('h1', 'Код'), h('p.muted', 'Редактор прямо в браузере: подсветка ~25 языков, подсказки, поиск по проекту и Git. Файлы — на этом сервере или на любом SFTP.'))),
+    box.append(h('div.page-head', h('div', h('h1', 'Код'), h('p.muted', 'Редактор прямо в браузере: подсветка ~25 языков, подсказки (для Java — как в IDE), поиск по проекту, Git, сборка и запуск. Файлы — на этом сервере или на любом SFTP.'))),
       h('div.c-actions',
         h('button.btn.primary', { type: 'button', onclick: () => folderPicker() }, icon('folder'), 'Открыть папку'),
-        h('button.btn', { type: 'button', onclick: () => cloneSheet() }, icon('git'), 'Клонировать репозиторий')),
+        h('button.btn', { type: 'button', onclick: () => cloneSheet() }, icon('git'), 'Клонировать репозиторий'),
+        h('button.btn', { type: 'button', onclick: () => W.mcWizard(async (r) => { await openProject('local', r.path); if (C.project) { const rel = r.main.slice(r.path.length + 1); const parts = rel.split('/'); for (let i = 1; i < parts.length; i++) C.open.add(parts.slice(0, i).join('/')); for (const d of [...C.open]) { try { await loadDir(d); } catch { /* */ } } paintSide(); openFile(rel); } }) }, icon('cube'), 'Новый плагин Minecraft')),
       h('h3.c-sub', 'Недавние проекты'), listEl);
     api.get('code/projects').then(({ projects }) => {
       if (!projects.length) return put(listEl, h('div.c-empty', 'Пока пусто. Открой папку из хранилища или с SFTP-сервера — она появится здесь.'));

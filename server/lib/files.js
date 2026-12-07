@@ -171,7 +171,7 @@ export async function upload(req, dir, name, overwrite) {
   const fin = overwrite ? want : await freeName(base, want);
   const tmp = path.join(base, TMP_PREFIX + crypto.randomBytes(6).toString('hex'));
   try {
-    await pipeline(req, fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 }));
+    await pipeline(req, fs.createWriteStream(tmp, { flags: 'wx', mode: 0o660 }));
     if (req.aborted) fail(400, 'Загрузка прервана');
     await fsp.rename(tmp, path.join(base, fin));
   } catch (e) { await fsp.rm(tmp, { force: true }); throw e; }

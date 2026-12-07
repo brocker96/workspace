@@ -11,7 +11,7 @@ import { config } from './config.js';
 import { ROOT as FILES_ROOT } from './files.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ext = process.env.WS_RUNNER_SOCKET || '';
+const ext = config.runnerSocket;
 const ev = new EventEmitter();
 ev.setMaxListeners(0);
 let sock = null, ready = null, child = null, jobs = new Map(), home = null;

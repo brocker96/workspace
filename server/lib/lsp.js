@@ -7,7 +7,9 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import * as R from './runner.js';
 
-export const JDTLS = process.env.WS_JDTLS_DIR || '/opt/workspace-tools/jdtls';
+import { config } from './config.js';
+
+export const JDTLS = config.jdtlsDir;
 const IDLE_MS = +(process.env.WS_LSP_IDLE_MS || 10 * 60 * 1000);
 const servers = new Map(); // dir → сервер
 

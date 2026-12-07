@@ -137,12 +137,12 @@ await make('const counterValue = 1;\n', 'js');
 await caret(24);
 await page.keyboard.type('cou');
 await page.waitForTimeout(150);
-ok(await page.evaluate(() => !ed.pop.hidden && ed.sug.list[0] === 'counterValue'), 'подсказка слова из файла');
+ok(await page.evaluate(() => !ed.pop.hidden && ed.sug.list[0].label === 'counterValue'), 'подсказка слова из файла');
 await page.keyboard.press('Enter');
 ok(await val() === 'const counterValue = 1;\ncounterValue', 'Enter — принять подсказку');
 await page.keyboard.type(';\nret');
 await page.waitForTimeout(150);
-ok(await page.evaluate(() => !ed.pop.hidden && ed.sug.list.includes('return')), 'ключевые слова языка в подсказках');
+ok(await page.evaluate(() => !ed.pop.hidden && ed.sug.list.some((x) => x.label === 'return')), 'ключевые слова языка в подсказках');
 await page.keyboard.press('Escape');
 ok(await page.evaluate(() => ed.pop.hidden), 'Esc закрывает подсказки');
 

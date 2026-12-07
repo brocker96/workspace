@@ -1,0 +1,73 @@
+// Браузерный тест сборки и запуска в «Коде»: мастер плагина → F5 сборка jar → подсказки и ошибки jdtls.
+// Нужны java 25, mvn, chromium (playwright) и jdtls (WS_JDTLS_DIR, по умолчанию /tmp/jdtls).
+// Кэш Maven — общий с test/run.mjs (сначала запусти его). Запуск: node test/run-ui.mjs, скриншоты — SHOTS=папка
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { spawn } from 'node:child_process'; import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), PORT = 8802, BASE = 'http://127.0.0.1:' + PORT;
+const OUT = process.env.SHOTS || '';
+const shot = (p, n) => (OUT ? p.screenshot({ path: path.join(OUT, n + '.png') }) : null);
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-ui-'));
+const M2 = path.join(os.tmpdir(), 'ws-run-m2');
+fs.mkdirSync(path.join(DATA, 'runner-home'), { recursive: true }); fs.mkdirSync(path.join(DATA, 'files'), { recursive: true });
+fs.symlinkSync(M2, path.join(DATA, 'runner-home', '.m2'));
+const SOCK = path.join(DATA, 'runner.sock');
+const JDK = process.env.JDK25 || '/usr/lib/jvm/java-25-openjdk-amd64';
+let log = '';
+const runner = spawn(process.execPath, [ROOT + '/server/runner.js', '--socket', SOCK, '--root', DATA + '/files', '--home', DATA + '/runner-home'], { env: { ...process.env, JAVA_HOME: JDK, PATH: JDK + '/bin:' + process.env.PATH, MAVEN_OPTS: '-Duser.home=' + DATA + '/runner-home' }, stdio: ['ignore', 'pipe', 'pipe'] });
+runner.stderr.on('data', (d) => { log += d; });
+const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ROOT + '/server/index.js'], { env: { ...process.env, WS_DATA_DIR: DATA, WS_PORT: String(PORT), WS_CONFIG: '/nonexistent', TELEGRAM_BOT_TOKEN: '', WS_RUNNER_SOCKET: SOCK, WS_JDTLS_DIR: process.env.WS_JDTLS_DIR || '/tmp/jdtls' }, stdio: ['ignore', 'pipe', 'pipe'] });
+srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
+const done = async (c) => { srv.kill(); runner.kill(); await new Promise((r) => setTimeout(r, 1500)); fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); if (c) console.log(log.slice(-2000)); process.exit(c); };
+for (let i = 0; i < 80 && !/слушает http/.test(log); i++) await new Promise((r) => setTimeout(r, 100));
+const { hotp } = await import(ROOT + '/server/lib/auth.js');
+let cookie = '';
+const api = async (m, p, b) => { const r = await fetch(BASE + '/api/' + p, { method: m, headers: { 'x-ws': '1', 'content-type': 'application/json', cookie }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; return r.json(); };
+const st = await api('POST', 'setup/start', { token: fs.readFileSync(DATA + '/setup-token', 'utf8').trim(), username: 'owner', password: 'correct horse battery' });
+await api('POST', 'setup/finish', { ticket: st.ticket, code: hotp(st.secret, Math.floor(Date.now() / 30000)) });
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+await ctx.addCookies([{ name: cookie.split('=')[0], value: cookie.split('=').slice(1).join('='), url: BASE }]);
+const page = await ctx.newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+try {
+  await page.goto(BASE + '/#/m/code');
+  await page.getByRole('button', { name: 'Новый плагин Minecraft' }).click();
+  await page.locator('.mc-plat').first().waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.sheet select option').length > 0);
+  await page.getByPlaceholder('MyPlugin').fill('HelloCraft');
+  await page.getByPlaceholder('me.brocker').fill('me.brocker');
+  await page.getByPlaceholder('ник').fill('brocker');
+  await shot(page, 'ui-1-wizard');
+  await page.getByRole('button', { name: 'Создать' }).click();
+  await page.locator('.c-tab.on', { hasText: 'HelloCraft.java' }).waitFor({ timeout: 10000 });
+  console.log('ok - мастер создал проект и открыл главный класс');
+  await page.locator('.c-lsp.ready').waitFor({ timeout: 240000 });
+  console.log('ok - статус Java: готов');
+  await page.keyboard.press('F5');
+  await page.locator('.cr-tab.on', { hasText: 'Собрать' }).waitFor({ timeout: 10000 });
+  await page.locator('.cr-art').waitFor({ timeout: 300000 });
+  console.log('ok - F5 собрал jar, ссылка на скачивание:', await page.locator('.cr-art').first().textContent());
+  await shot(page, 'ui-2-build');
+  // подсказка: строка перед getLogger
+  const ed = page.locator('.c-ed:not([hidden]) .ce-input');
+  await ed.click();
+  await page.evaluate(() => { const ta = document.querySelector('.c-ed:not([hidden]) .ce-input'); const i = ta.value.indexOf('        getLogger().info') - 1; ta.setSelectionRange(i, i); ta.focus({ preventScroll: true }); });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('getServer().getPlu');
+  await page.locator('.ce-pop:not([hidden]) .ce-opt', { hasText: 'getPluginManager' }).waitFor({ timeout: 60000 });
+  console.log('ok - подсказка jdtls: getPluginManager');
+  await shot(page, 'ui-3-complete');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(';');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Strin x = 1;');
+  await page.locator('.c-perr').waitFor({ timeout: 60000 });
+  console.log('ok - ошибка подсвечена:', await page.locator('.c-perr').first().textContent());
+  await page.waitForTimeout(800);
+  await shot(page, 'ui-4-errors');
+  if (errs.length) throw new Error('ошибки на странице: ' + errs.join('; '));
+  console.log('\nвсе проверки пройдены 🎉');
+  await browser.close(); done(0);
+} catch (e) { console.log('FAIL', e.message.split('\n')[0]); await shot(page, 'ui-fail'); console.log('ошибки страницы:', errs); await browser.close(); done(1); }

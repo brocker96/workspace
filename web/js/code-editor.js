@@ -30,6 +30,8 @@
       this.find = { q: '', cs: false, re: false, word: false, list: [], cur: -1 };
       this.marks = [];            // подсветка совпадений/скобок: {line, col, len, cls}
       this.flash = null;
+      this.diags = [];            // ошибки и предупреждения: {line, col, endLine, endCol, severity, message}
+      this.diagLines = new Map(); // строка → худшая серьёзность
 
       this.el = h('div.ce', { tabindex: '-1' });
       this.scroller = h('div.ce-scroll');
@@ -57,6 +59,8 @@
       this.ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== this.ta) this.hidePop(); }, 150));
       this.scroller.addEventListener('scroll', () => this.schedule());
       this.gutter.addEventListener('mousedown', (e) => { e.preventDefault(); const ln = this.lineAtY(e.clientY); this.ta.focus(); this.select(this.starts[ln], ln + 1 < this.lines.length ? this.starts[ln + 1] : this.ta.value.length); });
+      this.ta.addEventListener('click', (e) => { if ((mac ? e.metaKey : e.ctrlKey) && this.opts.onDefinition) { e.preventDefault(); this.opts.onDefinition(this.ta.selectionStart); } });
+      this.ta.addEventListener('mousemove', (e) => { if (!this.diags.length) { if (this.ta.title) this.ta.title = ''; return; } const d = this.diagAt(e); const t = d ? d.message : ''; if (this.ta.title !== t) this.ta.title = t; });
       this.onSel = () => { if (document.activeElement === this.ta) this.cursorMoved(); };
       document.addEventListener('selectionchange', this.onSel);
       this.ro = new ResizeObserver(() => { this.measureChar(); this.schedule(); });
@@ -145,7 +149,8 @@
       const cur = this.cursorLine();
       for (let i = first; i <= last; i++) {
         html += '<div>' + this.lineHtml(i) + '</div>';
-        gut += '<div' + (i === cur ? ' class="on"' : '') + '>' + (i + 1) + '</div>';
+        const dg = this.diagLines.get(i);
+        gut += '<div class="' + (i === cur ? 'on' : '') + (dg ? (dg === 1 ? ' err' : ' warn') : '') + '">' + (i + 1) + '</div>';
       }
       const y = PAD + first * LH;
       this.view.style.transform = 'translateY(' + y + 'px)';
@@ -175,6 +180,13 @@
           const [s, len] = f.list[k];
           const ln = this.lineOf(s);
           add({ line: ln, col: s - this.starts[ln], len: Math.min(len, this.lines[ln].length - (s - this.starts[ln])) || 1, cls: k === f.cur ? 'm-find cur' : 'm-find' });
+        }
+      }
+      for (const d of this.diags) {
+        if (d.endLine < first || d.line > last) continue;
+        for (let ln = Math.max(d.line, first); ln <= Math.min(d.endLine, last); ln++) {
+          const c0 = ln === d.line ? d.col : 0, c1 = ln === d.endLine ? d.endCol : (this.lines[ln] || '').length;
+          add({ line: ln, col: c0, len: Math.max(1, c1 - c0), cls: d.severity === 1 ? 'm-err' : d.severity === 2 ? 'm-warn' : 'm-info' });
         }
       }
       for (const m of this.marks) add(m);
@@ -461,6 +473,9 @@
       if (mod && e.shiftKey && (k === 'K' || k === 'k' || e.code === 'KeyK')) { done(); this.deleteLines(); return; }
       if (mod && (k === ']' || k === '[')) { done(); this.indent(k === ']' ? 1 : -1); return; }
       if (mod && k === ' ') { done(); this.suggest(true); return; }
+      if (k === 'F12' && this.opts.onDefinition) { done(); this.opts.onDefinition(this.ta.selectionStart); return; }
+      if (e.shiftKey && e.altKey && (e.code === 'KeyF') && this.opts.onFormat) { done(); this.opts.onFormat(); return; }
+      if (k === 'F8' && this.diags.length) { done(); this.nextDiag(e.shiftKey ? -1 : 1); return; }
       if (k === 'Home' && !mod) { done(); this.smartHome(e.shiftKey); return; }
       if (k.length === 1 && !mod && !e.altKey && !e.isComposing && this.typedChar(k)) { done(); }
     }
@@ -473,24 +488,49 @@
       for (const m of t.matchAll(/[\p{L}_$][\p{L}\p{N}_$]{2,40}/gu)) set.add(m[0]);
       return (this.wordsCache = [...set]);
     }
-    suggestSoon() { clearTimeout(this.sugT); this.sugT = setTimeout(() => this.suggest(false), 60); }
-    suggest(force) {
+    suggestSoon() { clearTimeout(this.sugT); this.sugT = setTimeout(() => this.suggest(false), this.opts.complete ? 120 : 60); }
+    async suggest(force) {
       const s = this.ta.selectionStart;
       if (s !== this.ta.selectionEnd || document.activeElement !== this.ta) return this.hidePop();
       const t = this.ta.value;
       let a = s; while (a > 0 && isWord(t[a - 1])) a--;
       const pre = t.slice(a, s);
-      if ((!force && pre.length < 2) || isWord(t[s]) || /^\d/.test(pre)) return this.hidePop();
+      const afterDot = t[a - 1] === '.' && /[\w)\]>]/.test(t[a - 2] || '');
+      if (isWord(t[s]) || /^\d/.test(pre)) return this.hidePop();
+      let list = null;
+      // подсказки языкового сервера (если подключён): после точки и по мере набора
+      if (this.opts.complete && (force || afterDot || pre.length >= 2)) {
+        const seq = (this.sugSeq = (this.sugSeq || 0) + 1);
+        let items = null;
+        try { items = await this.opts.complete(s, force); } catch { items = null; }
+        if (seq !== this.sugSeq || this.ta.selectionStart !== this.ta.selectionEnd || document.activeElement !== this.ta) return;
+        if (items) {
+          const s2 = this.ta.selectionStart;
+          let a2 = s2; while (a2 > 0 && isWord(this.ta.value[a2 - 1])) a2--;
+          if (a2 !== a) return; // курсор ушёл в другое слово — устарело
+          const p2 = this.ta.value.slice(a2, s2).toLowerCase();
+          list = items.filter((x) => (x.filter || x.label).toLowerCase().startsWith(p2))
+            .concat(p2.length >= 2 ? items.filter((x) => !(x.filter || x.label).toLowerCase().startsWith(p2) && (x.filter || x.label).toLowerCase().includes(p2)) : [])
+            .slice(0, 60);
+          if (!list.length) return this.hidePop();
+          return this.showPop(list, a2, s2, p2.length);
+        }
+      }
+      if (!force && pre.length < 2) return this.hidePop();
       const lp = pre.toLowerCase();
       const cands = this.words().filter((w) => w !== pre && w.toLowerCase().startsWith(lp));
       const extra = pre.length >= 3 ? this.words().filter((w) => !w.toLowerCase().startsWith(lp) && w.toLowerCase().includes(lp)) : [];
-      const list = [...cands.sort((x, y) => x.length - y.length || x.localeCompare(y)), ...extra].slice(0, 9);
-      if (!list.length) return this.hidePop();
       const kw = new Set(W.hl.words(this.lang));
-      this.sug = { list, i: 0, from: a, to: s };
-      this.pop.replaceChildren(...list.map((w, i) => h('div.ce-opt' + (i === 0 ? '.on' : ''), { role: 'option', onmousedown: (ev) => { ev.preventDefault(); this.sug.i = i; this.accept(); } },
-        h('span.ce-opt-k', kw.has(w) ? 'K' : 'ab'), h('span', h('b', w.slice(0, pre.length)), w.slice(pre.length)))));
-      const p = this.pos(a);
+      list = [...cands.sort((x, y) => x.length - y.length || x.localeCompare(y)), ...extra].slice(0, 9).map((w) => ({ label: w, kind: kw.has(w) ? 'K' : 'ab' }));
+      if (!list.length) return this.hidePop();
+      this.showPop(list, a, s, pre.length);
+    }
+    /** список подсказок: {label, insert?, kind, detail?} */
+    showPop(list, from, to, plen) {
+      this.sug = { list, i: 0, from, to };
+      this.pop.replaceChildren(...list.map((w, i) => h('div.ce-opt' + (i === 0 ? '.on' : ''), { role: 'option', title: w.doc || '', onmousedown: (ev) => { ev.preventDefault(); this.sug.i = i; this.accept(); } },
+        h('span.ce-opt-k.k-' + String(w.kind || 'ab').replace(/\W/g, ''), w.kind || 'ab'), h('span.ce-opt-l', h('b', w.label.slice(0, plen)), w.label.slice(plen)), w.detail ? h('span.ce-opt-d', w.detail) : null)));
+      const p = this.pos(from);
       const r = this.area.getBoundingClientRect(), er = this.el.getBoundingClientRect();
       let x = r.left - er.left + 10 + this.vcol(p.line, p.col) * this.cw;
       let y = r.top - er.top + PAD + (p.line + 1) * LH + 2;
@@ -515,7 +555,12 @@
       const sg = this.sug;
       if (!sg) return;
       this.hidePop();
-      this.insert(sg.list[sg.i], sg.from, this.ta.selectionStart);
+      const it = sg.list[sg.i];
+      let end = this.ta.selectionStart;
+      // дописываем и хвост слова справа, если подсказка его заменяет
+      if (it.insert != null) { while (end < this.ta.value.length && isWord(this.ta.value[end])) end++; }
+      this.insert(it.insert != null ? it.insert : it.label, sg.from, it.insert != null ? end : this.ta.selectionStart);
+      if (it.after) it.after(this);
       clearTimeout(this.sugT);
     }
 
@@ -630,6 +675,45 @@
     /* ---------- прочее ---------- */
     focus() { this.ta.focus({ preventScroll: true }); }
     exec(cmd) { this.ta.focus({ preventScroll: true }); document.execCommand(cmd); }
+    /* ---------- ошибки языкового сервера ---------- */
+    setDiagnostics(list) {
+      this.diags = (list || []).slice(0, 2000).sort((x, y) => x.line - y.line || x.col - y.col);
+      this.diagLines = new Map();
+      for (const d of this.diags) { const cur = this.diagLines.get(d.line); if (!cur || d.severity < cur) this.diagLines.set(d.line, d.severity); }
+      this.schedule();
+    }
+    diagAt(e) {
+      const ln = this.lineAtY(e.clientY);
+      const r = this.area.getBoundingClientRect();
+      const vx = (e.clientX - r.left - 10) / this.cw;
+      let col = 0, v = 0; const t = this.lines[ln] || '';
+      while (col < t.length && v + (t[col] === '\t' ? this.tab - (v % this.tab) : 1) <= vx) { v += t[col] === '\t' ? this.tab - (v % this.tab) : 1; col++; }
+      return this.diags.find((d) => (ln > d.line || (ln === d.line && col >= d.col - 1)) && (ln < d.endLine || (ln === d.endLine && col <= d.endCol))) || null;
+    }
+    nextDiag(dir) {
+      const off = this.ta.selectionStart, ds = this.diags.map((d) => ({ d, o: this.offset(d.line, d.col) }));
+      const n = dir > 0 ? (ds.find((x) => x.o > off) || ds[0]) : ([...ds].reverse().find((x) => x.o < off) || ds[ds.length - 1]);
+      if (!n) return;
+      this.goTo(n.d.line + 1, n.d.col, Math.max(0, this.offset(n.d.endLine, n.d.endCol) - n.o));
+      if (this.opts.onDiag) this.opts.onDiag(n.d);
+    }
+    /** правки LSP ({range:{start:{line,character},end}, newText}) одним шагом отмены */
+    applyEdits(edits) {
+      if (!edits || !edits.length) return false;
+      const conv = edits.map((x) => ({ a: this.offset(x.range.start.line, x.range.start.character), b: this.offset(x.range.end.line, x.range.end.character), t: x.newText }))
+        .sort((x, y) => y.a - x.a);
+      let text = this.ta.value;
+      const cur = this.ta.selectionStart;
+      let shift = 0;
+      for (const e of conv) { text = text.slice(0, e.a) + e.t + text.slice(e.b); if (e.b <= cur) shift += e.t.length - (e.b - e.a); }
+      const lo = conv[conv.length - 1].a, hi = conv[0].b;
+      // заменяем только изменившийся кусок — меньше мерцания и аккуратный шаг отмены
+      const tail = this.ta.value.length - hi;
+      const st = this.getState();
+      this.insert(text.slice(lo, text.length - tail), lo, hi);
+      this.setState({ ...st, s: cur + shift, e: cur + shift });
+      return true;
+    }
     getState() { return { s: this.ta.selectionStart, e: this.ta.selectionEnd, top: this.scroller.scrollTop, left: this.scroller.scrollLeft }; }
     setState(st) { if (!st) return; this.ta.setSelectionRange(st.s, st.e); this.scroller.scrollTop = st.top; this.scroller.scrollLeft = st.left; this.schedule(); }
     refresh() { this.measureChar(); this.layout(); this.schedule(); }
