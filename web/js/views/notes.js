@@ -257,7 +257,7 @@
           const r = await api.put('notes/' + n.id, { body: await bodyForSave(), title: t || 'Без названия', rev: n.rev });
           if (S.note !== n) return true;
           const titleChanged = r.title !== n.title;
-          Object.assign(n, { rev: r.rev, title: r.title, tags: r.tags, links: r.links, backlinks: r.backlinks, mentions: r.mentions, updated: r.updated, body: r.body });
+          Object.assign(n, { rev: r.rev, title: r.title, tags: r.tags, links: r.links, backlinks: r.backlinks, mentions: r.mentions, tasks: r.tasks, updated: r.updated, body: r.body });
           S.dirty = S.plain !== sentPlain || S.title !== sentTitle; S.err = null;
           if (S.title === sentTitle && r.title !== sentTitle) { S.title = r.title; const ti = ed.querySelector('input.nt-title'); if (ti && document.activeElement !== ti) ti.value = r.title; }
           status(S.dirty ? 'Не сохранено' : 'Сохранено');
@@ -303,6 +303,7 @@
         { icon: 'sparkles', label: n.pinned ? 'Открепить' : 'Закрепить сверху', onClick: () => setPinned(!n.pinned) },
         { icon: 'folder', label: 'Переместить в папку…', onClick: () => pickFolder() },
         ...(S.meta && S.meta.templates.length && !n.enc ? [{ icon: 'layers', label: 'Вставить шаблон…', onClick: () => pickTemplate() }] : []),
+        { icon: 'tasks', label: 'Задача по заметке…', onClick: () => taskSheet() },
         { icon: 'clock', label: 'История версий', onClick: () => historySheet() },
         { icon: n.enc ? 'unlock' : 'lock', label: n.enc ? 'Снять шифрование' : 'Зашифровать', onClick: () => setEncrypted(!n.enc) },
         { icon: 'download', label: 'Скачать .md', onClick: () => { if (S.plain != null) W.download(n.title + '.md', S.plain); } },
@@ -364,8 +365,28 @@
       const out = (n.links || []).filter((l) => !l.id);
       const miss = out.length ? h('div.nt-lsec', h('div.nt-ltitle', icon('plus'), 'Ещё не созданы', h('i', String(out.length))),
         h('div.nt-tags', out.map((l) => h('button.nt-tag.missing', { type: 'button', title: 'Создать заметку', onclick: () => follow(l.title) }, l.title)))) : null;
-      box.replaceChildren(...[back, ment, miss].filter(Boolean));
+      // задачи, в описании которых есть [[эта заметка]]
+      const tasks = sec('tasks', 'Задачи', n.tasks || [], (t) => h('div.nt-bl.nt-task' + (t.status === 'done' ? '.done' : ''),
+        h('button.td-check.sm' + (t.status === 'done' ? '.on' : ''), { type: 'button', role: 'checkbox', 'aria-checked': String(t.status === 'done'), 'aria-label': t.title, onclick: () => toggleTask(t) }, icon('check')),
+        h('button', { type: 'button', onclick: () => W.go('#/m/tasks/inbox') }, h('b', t.title), t.due ? h('span', t.due.split('-').reverse().join('.') + (t.at ? ' ' + t.at : '')) : null)));
+      box.replaceChildren(...[tasks, back, ment, miss].filter(Boolean));
       box.hidden = !box.children.length;
+    }
+    async function toggleTask(t) {
+      try { await api.put('tasks/' + t.id, { status: t.status === 'done' ? 'todo' : 'done' }); } catch (e) { W.toast(e.message, 'bad'); return; }
+      refreshTasks();
+    }
+    async function refreshTasks() { if (!S.note) return; try { const n = await api.get('notes/' + S.note.id); S.note.tasks = n.tasks; paintLinks(); } catch { /* */ } }
+    /** новая задача со ссылкой на эту заметку */
+    function taskSheet() {
+      const n = S.note;
+      const input = h('input.input', { placeholder: 'Что сделать — можно «завтра в 18:00 !1 #тег»', maxlength: 300 });
+      const s = W.sheet({ title: 'Задача по «' + n.title + '»', body: [input, h('p.faint', 'В описании задачи будет ссылка [[' + n.title + ']], а здесь — сама задача.')],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать', kind: 'primary', onClick: async (close) => {
+          try { await api.post('tasks', { title: input.value, quick: true, body: '[[' + n.title + ']]' }); } catch (e) { W.toast(e.message, 'bad'); return; }
+          close(); W.toast('Задача создана', 'ok'); refreshTasks();
+        } }] });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') s.el.querySelector('.btn.primary').click(); });
     }
     async function linkMention(id) {
       try {
@@ -640,7 +661,7 @@
     const beforeUnload = (e) => { if (S.dirty) { save(); e.preventDefault(); e.returnValue = ''; } };
     addEventListener('beforeunload', beforeUnload);
     start();
-    W.notesApi = { open: (id) => openNote(id), daily: () => openDaily(), create: (o) => newNote(o), graph: () => graphSheet() };
+    W.notesApi = { open: (id) => openNote(id), daily: () => openDaily(), create: (o) => newNote(o), graph: () => graphSheet(), follow: (t) => follow(t) };
     return {
       el: page, title: 'Заметки',
       tabTitle: () => (S.note ? S.note.title : ''),

@@ -1,6 +1,7 @@
 // Заметки — только владельцу (гостям раздел закрыт белым списком в access.js).
 import * as N from '../lib/notes.js';
 import { zipStream } from '../lib/files.js';
+import * as T from '../lib/todo.js';
 
 const meta = (ctx) => ({ ip: ctx.ip, ua: ctx.ua });
 
@@ -21,8 +22,15 @@ export function registerNotes(r) {
   r.del('/api/notes/folders', (ctx) => N.removeFolder(ctx.query.get('path')));
   r.put('/api/notes/files', async (ctx) => N.saveFile(ctx.req), { raw: true });
   r.get('/api/notes/files/:name', async (ctx) => { N.sendFile(ctx.params.name, ctx.res); });
-  r.get('/api/notes/:id', (ctx) => N.get(ctx.params.id));
-  r.put('/api/notes/:id', (ctx) => N.update(ctx.params.id, ctx.body, meta(ctx)), { limit: 3 << 20 });
+  // к заметке — задачи, которые на неё ссылаются [[…]]; переименование чинит ссылки и в задачах
+  const withTasks = (n) => ({ ...n, tasks: n.deleted ? [] : T.linkedTo(n.title) });
+  r.get('/api/notes/:id', (ctx) => withTasks(N.get(ctx.params.id)));
+  r.put('/api/notes/:id', (ctx) => {
+    const before = N.get(ctx.params.id).title;
+    const n = N.update(ctx.params.id, ctx.body, meta(ctx));
+    if (n.title !== before && ctx.body.relink !== false) n.relinked += T.relinkNote(before, n.title);
+    return withTasks(n);
+  }, { limit: 3 << 20 });
   r.del('/api/notes/:id', (ctx) => N.remove(ctx.params.id, { forever: ctx.query.get('forever') === '1' }, meta(ctx)));
   r.post('/api/notes/:id/restore', (ctx) => N.restore(ctx.params.id));
   r.get('/api/notes/:id/versions', (ctx) => N.versions(ctx.params.id));

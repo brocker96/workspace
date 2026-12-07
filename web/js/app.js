@@ -117,7 +117,7 @@
    * Каждый раздел — своя вкладка; переключение не пересоздаёт экран (редактор, терминал, консоль остаются как были).
    * «Лёгкие» экраны (главная, настройки, заглушки) — предпросмотр: следующий переход заменяет их, а не плодит вкладки. */
   const TABS_MAX = 10;
-  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers', 'notes']);
+  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers', 'notes', 'tasks']);
   const T = { list: [], active: null };
   const keyOf = (route) => (route[0] === 'module' ? 'm:' + route[1] : route[0]);
   const heavyKey = (k) => k.startsWith('m:') && HEAVY.has(k.slice(2)) && !!(W.modViews && W.modViews[k.slice(2)]);
@@ -280,6 +280,7 @@
     if (W.codeCommands) list.push(...W.codeCommands());
     if (W.vaultCommands) list.push(...W.vaultCommands());
     if (W.notesCommands) list.push(...W.notesCommands());
+    if (W.tasksCommands) list.push(...W.tasksCommands());
     if (W.serversCommands) list.push(...W.serversCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });

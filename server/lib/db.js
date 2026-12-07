@@ -247,6 +247,39 @@ const MIGRATIONS = [
    );
    CREATE INDEX note_versions_note ON note_versions(note_id, ts);
    CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');`,
+  // 12 — задачи: проекты, канбан, сроки, повторы, напоминания в Telegram; links — ключи заметок [[…]] из описания
+  `CREATE TABLE task_projects (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     color TEXT NOT NULL DEFAULT '',
+     sort REAL NOT NULL DEFAULT 0,
+     archived INTEGER NOT NULL DEFAULT 0,
+     created INTEGER NOT NULL
+   );
+   CREATE TABLE tasks (
+     id INTEGER PRIMARY KEY,
+     project_id INTEGER REFERENCES task_projects(id) ON DELETE SET NULL,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'todo',   -- todo | doing | done
+     priority INTEGER NOT NULL DEFAULT 0,   -- 0 нет, 1 низкий, 2 средний, 3 высокий
+     due TEXT,                              -- YYYY-MM-DD
+     at TEXT,                               -- ЧЧ:ММ
+     repeat TEXT,                           -- daily | weekdays | weekly | monthly | yearly
+     notify INTEGER NOT NULL DEFAULT 1,
+     remind INTEGER,                        -- когда напомнить (мс)
+     reminded INTEGER NOT NULL DEFAULT 0,
+     tags TEXT NOT NULL DEFAULT '[]',
+     links TEXT NOT NULL DEFAULT '[]',
+     checklist TEXT NOT NULL DEFAULT '[]',
+     sort REAL NOT NULL DEFAULT 0,
+     done_count INTEGER NOT NULL DEFAULT 0,
+     created INTEGER NOT NULL,
+     updated INTEGER NOT NULL,
+     done_at INTEGER
+   );
+   CREATE INDEX tasks_status ON tasks(status, due);
+   CREATE INDEX tasks_remind ON tasks(remind) WHERE remind IS NOT NULL;`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

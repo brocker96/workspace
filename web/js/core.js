@@ -18,7 +18,8 @@
       else if (k === 'style' && typeof v === 'object') for (const s in v) { if (s.startsWith('--')) el.style.setProperty(s, v[s]); else el.style[s] = v[s]; }
       else if (k === 'dataset') Object.assign(el.dataset, v);
       else if (['value', 'checked', 'disabled', 'hidden', 'readOnly'].includes(k)) el[k] = v;
-      else el.setAttribute(k, v === true ? '' : v);
+      // draggable, spellcheck, contenteditable — перечислимые: им нужно именно "true", пустая строка их не включает
+      else el.setAttribute(k, v === true ? (['draggable', 'spellcheck', 'contenteditable'].includes(k) ? 'true' : '') : v);
     }
     return append(el, kids);
   }

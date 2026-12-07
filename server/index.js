@@ -11,7 +11,7 @@ import { registerTerm, handleUpgrade } from './routes/term.js';
 import { registerCode, codeUpgrade } from './routes/code.js';
 import { registerServers, serversUpgrade } from './routes/servers.js';
 import { startSupervisor } from './lib/servers.js';
-import { startMonitor, heartbeat } from './lib/monitor.js';
+import { startMonitor, heartbeat, summaryHooks } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 import { guard } from './lib/access.js';
 import { registerGuests } from './routes/guests.js';
@@ -20,6 +20,8 @@ import { startVpn } from './lib/vpn.js';
 import { registerMail } from './routes/mail.js';
 import { registerNotes } from './routes/notes.js';
 import { startNotes } from './lib/notes.js';
+import { registerTodo } from './routes/todo.js';
+import { startTodo } from './lib/todo.js';
 import { startMail } from './lib/mail.js';
 import { startWebmail } from './lib/webmail.js';
 
@@ -35,6 +37,7 @@ registerGuests(r);
 registerVpn(r);
 registerMail(r);
 registerNotes(r);
+registerTodo(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -96,6 +99,7 @@ server.listen(config.port, config.host, () => {
   startMail();
   startWebmail();
   startNotes();
+  startTodo(summaryHooks);
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {

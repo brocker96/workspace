@@ -6,6 +6,7 @@ import * as M from './monitor.js';
 import * as sys from './system.js';
 import * as V from './vpn.js';
 import * as N from './notes.js';
+import * as T from './todo.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -14,7 +15,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['today', 'Заметка дня'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -142,10 +143,11 @@ function vpnButtons() {
 const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: await vpnText(), parse_mode: 'HTML', reply_markup: keyboard(vpnButtons()) }).catch(() => {});
 
 const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n' +
-  'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n\n' +
+  'Просто напиши мне текст — он ляжет в заметки, в папку «Входящие».\n' +
+  'Задача — через /task: <code>/task Позвонить маме завтра в 18:00 !1 #дом</code> — в срок напомню.\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
 
-async function command(chat, cmd) {
+async function command(chat, cmd, args = '') {
   switch (cmd) {
     case 'start': case 'help': return send(chat, HELP);
     case 'status': return send(chat, statusText(), { buttons: statusButtons() });
@@ -159,6 +161,14 @@ async function command(chat, cmd) {
       const text = n.enc ? '🔒 Заметка дня зашифрована — открой её в Workspace' : n.body.trim() || '(пока пусто)';
       return send(chat, '📅 <b>' + esc(n.title) + '</b>\n\n' + esc(text.length > 3500 ? text.slice(0, 3500) + '…' : text));
     }
+    case 'tasks': { const t = T.todayText(); return send(chat, t.text, { buttons: T.todayButtons(t.list) }); }
+    case 'task': case 'remind': {
+      if (!args) return send(chat, '✍️ Напиши задачу после команды, например:\n<code>/task Оплатить интернет в пятницу !1</code>\n<code>/task Тренировка по будням в 7 утра</code>\n<code>/task Купить подарок 25 декабря #дом @Семья</code>');
+      let t; try { t = T.create({ title: args }, { quick: true }); } catch (e) { return send(chat, '⚠️ ' + esc(e.message)); }
+      const when = [T.human(t.due), t.at].filter(Boolean).join(' ');
+      return send(chat, '✅ Задача: <b>' + esc(t.title) + '</b>' + (when ? '\n📅 ' + esc(when) + (t.at && t.notify ? ' — напомню' : '') : '') + (t.repeat ? ' 🔁' : ''),
+        { silent: true, buttons: [[{ text: '✅ Готово', data: 'td:' + t.id }, { text: '🗑 Удалить', data: 'tx:' + t.id }]] });
+    }
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
   }
@@ -170,7 +180,7 @@ async function handle(u) {
     const msg = u.message, chat = msg.chat.id, text = (msg.text || '').trim();
     if (!isAllowedChat(chat)) { if (/^\/start\b/.test(text)) await stranger(chat, msg.from); return; }
     const m = /^\/(\w+)(?:@\w+)?/.exec(text);
-    if (m) return command(chat, m[1].toLowerCase());
+    if (m) return command(chat, m[1].toLowerCase(), text.slice(m[0].length).trim());
     // обычный текст — в заметки («Входящие»); кнопка переносит его в заметку дня
     const n = text ? N.fromTelegram(text) : null;
     if (!n) return send(chat, 'Пришли текст — сохраню его в заметки. /help — что ещё я умею.');
@@ -201,6 +211,24 @@ async function callback(q, chat, data) {
     await editKeyboard(q, []);
     await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '📅 Дописал в заметку дня (' + day.title + ')' }).catch(() => {});
     return '📅 В заметке дня';
+  }
+  // задачи: готово, отложить, удалить
+  if ((m = /^td:(\d+)$/.exec(data))) {
+    let t; try { t = T.done(+m[1]); } catch { await editKeyboard(q, []); return 'Задачи уже нет'; }
+    if (q.message.text && q.message.text.startsWith('📋')) { const x = T.todayText(); await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: x.text, parse_mode: 'HTML', reply_markup: keyboard(T.todayButtons(x.list)) }).catch(() => {}); }
+    else await editKeyboard(q, []);
+    return t.next ? '✅ Готово! Следующий раз — ' + T.human(t.next) : '✅ Готово: ' + t.title;
+  }
+  if ((m = /^ts:(\d+):(\d+|t)$/.exec(data))) {
+    let t; try { t = T.snooze(+m[1], m[2] === 't' ? 'tomorrow' : +m[2]); } catch (e) { await editKeyboard(q, []); return e.message; }
+    await editKeyboard(q, []);
+    return m[2] === 't' ? '⏰ Напомню завтра в ' + t.at : '⏰ Напомню через ' + (m[2] === '60' ? 'час' : m[2] + ' мин');
+  }
+  if ((m = /^tx:(\d+)$/.exec(data))) {
+    try { T.remove(+m[1]); } catch { /* уже нет */ }
+    await editKeyboard(q, []);
+    await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: '🗑 Задача удалена' }).catch(() => {});
+    return 'Удалено';
   }
   if ((m = /^m:(\d+):(.+)$/.exec(data))) {
     const until = M.mute(m[2], +m[1]);
@@ -267,6 +295,7 @@ async function callback(q, chat, data) {
   }
   if ((m = /^cmd:(\w+)$/.exec(data))) {
     if (m[1] === 'vpn') { await editVpn(q); return 'Обновлено'; }
+    if (m[1] === 'tasks') { const x = T.todayText(); await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: x.text, parse_mode: 'HTML', reply_markup: keyboard(T.todayButtons(x.list)) }).catch(() => {}); return 'Обновлено'; }
     if (m[1] === 'status') { await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: statusText(), parse_mode: 'HTML', reply_markup: keyboard(statusButtons()) }).catch(() => {}); return 'Обновлено'; }
     await command(chat, m[1]);
     return '';
