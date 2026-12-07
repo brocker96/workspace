@@ -75,11 +75,12 @@
       tab('vault', 'key', 'Пароли', '#/m/vault'),
       h('button.tab', { type: 'button', dataset: { id: 'more' }, onclick: moreSheet }, icon('grid'), h('span', 'Ещё')));
 
-    const main = h('main.main', topbar, mTop, h('div.view'));
+    const wtabs = h('div.wtabs', { role: 'tablist', 'aria-label': 'Открытые разделы', hidden: true });
+    const main = h('main.main', topbar, mTop, wtabs, h('div.view'));
     W.clear(root).append(h('div.shell', side, main), tabs);
     const onScroll = () => topbar.classList.toggle('scrolled', scrollY > 4);
     addEventListener('scroll', onScroll, { passive: true });
-    shell = { main, view: main.querySelector('.view'), title, mTitle, side, tabs };
+    shell = { main, view: main.querySelector('.view'), title, mTitle, side, tabs, wtabs };
     if (W.refreshMonitorBadge) W.refreshMonitorBadge();
   }
   function moreSheet() {
@@ -95,28 +96,111 @@
     shell.tabs.querySelectorAll('.tab[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id || (a.dataset.id === 'more' && id && !tabIds.includes(id))));
   }
 
+  /* ---------- вкладки: несколько живых экранов ----------
+   * Каждый раздел — своя вкладка; переключение не пересоздаёт экран (редактор, терминал, консоль остаются как были).
+   * «Лёгкие» экраны (главная, настройки, заглушки) — предпросмотр: следующий переход заменяет их, а не плодит вкладки. */
+  const TABS_MAX = 10;
+  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers']);
+  const T = { list: [], active: null };
+  const keyOf = (route) => (route[0] === 'module' ? 'm:' + route[1] : route[0]);
+  const heavyKey = (k) => k.startsWith('m:') && HEAVY.has(k.slice(2)) && !!(W.modViews && W.modViews[k.slice(2)]);
+  function metaOf(key) {
+    if (key === 'home') return { title: 'Главная', icon: 'home' };
+    if (key === 'settings') return { title: 'Настройки', icon: 'settings' };
+    const m = key.startsWith('m:') && W.mod(key.slice(2));
+    return m ? { title: m.title, icon: m.icon } : { title: 'Страница', icon: 'file' };
+  }
+  const saveTabs = () => { try { localStorage.setItem('ws:tabs', JSON.stringify({ list: T.list.filter((t) => !t.preview).map((t) => ({ key: t.key, hash: t.hash })), active: T.active && T.active.key })); } catch { /* */ } };
+  function loadTabs() {
+    T.list = []; T.active = null;
+    let saved = null; try { saved = JSON.parse(localStorage.getItem('ws:tabs') || 'null'); } catch { /* */ }
+    if (saved && Array.isArray(saved.list)) for (const x of saved.list.slice(0, TABS_MAX)) if (typeof x.key === 'string' && typeof x.hash === 'string' && heavyKey(x.key)) T.list.push({ key: x.key, hash: x.hash, view: null, pane: null, preview: false, used: 0 });
+  }
+  function destroyTab(t) { if (t.view && t.view.destroy) t.view.destroy(); if (t.pane) t.pane.remove(); t.view = null; t.pane = null; }
+  function destroyAll() { T.list.forEach(destroyTab); T.list = []; T.active = null; }
+  W.isActivePane = (el) => !el || !el.isConnected ? false : !el.closest('.pane[hidden]');
+  function titleOf(t) { const base = metaOf(t.key); const extra = t.view && t.view.tabTitle ? t.view.tabTitle() : ''; return extra ? base.title + ' · ' + extra : base.title; }
+  function paintTabs() {
+    if (!shell) return;
+    const show = T.list.length > 1 || (T.list.length === 1 && !T.list[0].preview);
+    shell.wtabs.hidden = !show;
+    shell.main.classList.toggle('has-tabs', show);
+    if (!show) return;
+    W.append(W.clear(shell.wtabs), ...T.list.map((t, i) => h('div.wtab' + (t === T.active ? '.on' : '') + (t.preview ? '.preview' : ''), {
+      role: 'tab', 'aria-selected': String(t === T.active), title: titleOf(t) + (i < 9 ? ' · Alt+' + (i + 1) : '') + (t.preview ? ' (предпросмотр: следующий раздел откроется на её месте)' : ''),
+      onclick: () => activateTab(t), onauxclick: (e) => { if (e.button === 1) closeTab(t); },
+      ondblclick: () => { if (t.preview) { t.preview = false; saveTabs(); paintTabs(); } },
+    }, icon(metaOf(t.key).icon), h('span.ellipsis', titleOf(t)), t.view && t.view.tabBusy && t.view.tabBusy() ? h('i.wtab-dot') : null,
+    h('button.wtab-x', { type: 'button', 'aria-label': 'Закрыть вкладку', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('x')))),
+    h('button.wtab-add', { type: 'button', title: 'Открыть раздел в новой вкладке', 'aria-label': 'Новая вкладка', onclick: () => { T.forceNew = true; W.palette(); } }, icon('plus')));
+    const on = shell.wtabs.querySelector('.wtab.on');
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  W.paintWorkspaceTabs = paintTabs;
+  function activateTab(t) { if (t !== T.active) { if (T.active) T.active.scroll = scrollY; location.hash = t.hash; } }
+  function closeTab(t) {
+    if (t.view && t.view.canClose && !t.view.canClose()) return;
+    const i = T.list.indexOf(t);
+    T.list.splice(i, 1);
+    destroyTab(t);
+    if (T.active === t) {
+      T.active = null;
+      const next = T.list[i] || T.list[i - 1];
+      saveTabs();
+      const target = next ? next.hash : '#/';
+      if ((location.hash || '#/') === target) render(); else location.hash = target;
+      return;
+    }
+    saveTabs(); paintTabs();
+  }
+
   /* ---------- рендер ---------- */
   function render() {
     W.closeSheets();
     document.querySelectorAll('.menu, .pal-wrap').forEach((m) => m.remove());
-    if (current && current.destroy) current.destroy();
     const route = resolve();
-    const view = (W.views[route[0]] || W.views.notFound)(route[1], route[2]);
-    current = view;
-    if (view.chrome === false) {
+    if (!W.user || route[0] === 'login' || route[0] === 'setup') {
+      destroyAll();
+      const view = (W.views[route[0]] || W.views.notFound)(route[1], route[2]);
       shell = null;
       W.clear(root).append(view.el);
       document.title = 'Workspace';
       return;
     }
-    if (!shell) buildShell();
-    W.clear(shell.view).append(view.el);
-    shell.title.textContent = view.title || '';
-    shell.mTitle.textContent = view.title || '';
-    document.title = (view.title ? view.title + ' · ' : '') + 'Workspace';
+    if (!shell) { buildShell(); if (!T.list.length && !T.loaded) { loadTabs(); T.loaded = true; } }
+    const key = keyOf(route), hash = location.hash || '#/';
+    if (T.active && T.active.key !== key) T.active.scroll = scrollY;
+    let t = T.list.find((x) => x.key === key);
+    const forceNew = T.forceNew; T.forceNew = false;
+    const fresh = W.goFresh; W.goFresh = false;
+    if (!t) {
+      // новый раздел: на месте вкладки-предпросмотра или рядом с текущей
+      const pv = !forceNew && T.active && T.active.preview ? T.active : null;
+      if (pv) { destroyTab(pv); T.list.splice(T.list.indexOf(pv), 1, (t = { key, hash, view: null, pane: null })); }
+      else { t = { key, hash, view: null, pane: null }; const i = T.active ? T.list.indexOf(T.active) + 1 : T.list.length; T.list.splice(i, 0, t); }
+      t.preview = !heavyKey(key);
+      // лишние вкладки — закрываем самую давнюю
+      while (T.list.length > TABS_MAX) { const old = T.list.filter((x) => x !== t).sort((a, b) => (a.used || 0) - (b.used || 0))[0]; T.list.splice(T.list.indexOf(old), 1); destroyTab(old); }
+    } else if (t.view && (fresh || (t.hash !== hash && !(t !== T.active && hash.indexOf('?') < 0 && t.hash.startsWith(hash + '?'))))) { destroyTab(t); }
+    // тот же раздел, другая страница или параметры — пересобираем; переход из другой вкладки на «корень» раздела
+    // (меню, Ctrl+K) просто показывает уже открытую вкладку
+    t.hash = hash; t.used = Date.now();
+    if (!t.view) {
+      t.view = (W.views[route[0]] || W.views.notFound)(route[1], route[2]);
+      t.pane = h('div.pane', t.view.el);
+      shell.view.append(t.pane);
+    }
+    T.active = t;
+    for (const x of T.list) if (x.pane) x.pane.hidden = x !== t;
+    if (t.view.onShow) t.view.onShow();
+    shell.title.textContent = t.view.title || '';
+    shell.mTitle.textContent = t.view.title || '';
+    document.title = titleOf(t) + ' · Workspace';
     markActive(activeId(route));
-    scrollTo(0, 0);
+    saveTabs(); paintTabs();
+    scrollTo(0, t.scroll || 0);
   }
+  W.tabs = { list: () => T.list, close: (key) => { const t = T.list.find((x) => x.key === key); if (t) closeTab(t); } };
   addEventListener('hashchange', render);
 
   async function logout() {
@@ -124,7 +208,8 @@
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
-    W.user = null; shell = null;
+    W.user = null; shell = null; destroyAll(); T.loaded = false;
+    try { localStorage.removeItem('ws:tabs'); } catch { /* */ }
     location.hash = '#/';
     render();
   }
@@ -134,7 +219,7 @@
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
-    W.user = null; shell = null;
+    W.user = null; shell = null; destroyAll(); T.loaded = false;
     W.toast('Сессия закончилась — войди снова', 'bad');
     render();
   };
@@ -148,7 +233,7 @@
         h('button.btn.primary.block', { type: 'button', onclick: () => W.boot() }, icon('refresh'), 'Повторить'))));
       return;
     }
-    shell = null;
+    shell = null; destroyAll(); T.loaded = false;
     render();
   };
 
@@ -191,7 +276,7 @@
     const wrap = h('div.pal-wrap', { onmousedown: (e) => { if (e.target === wrap) close(); } },
       h('div.pal', { role: 'dialog', 'aria-label': 'Палитра команд' }, h('div.pal-top', icon('search'), input, h('kbd', 'Esc')), list));
     const prevFocus = document.activeElement;
-    function close() { wrap.remove(); document.removeEventListener('keydown', key, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); }
+    function close(ran) { if (!ran) T.forceNew = false; wrap.remove(); document.removeEventListener('keydown', key, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); }
     function draw() {
       const q = input.value.trim().toLowerCase();
       items = all.filter((c) => q || !c.searchOnly).map((c) => ({ c, s: score(q, c.label + ' ' + c.group + (c.searchOnly && c.hint ? ' ' + c.hint : '')) })).filter((x) => x.s > 0).sort((a, b) => (q ? b.s - a.s : 0)).map((x) => x.c);
@@ -207,7 +292,7 @@
       const on = list.querySelector('.pal-item.on');
       if (on) on.scrollIntoView({ block: 'nearest' });
     }
-    function run(i) { const c = items[i]; if (!c) return; close(); c.run(); }
+    function run(i) { const c = items[i]; if (!c) return; close(true); c.run(); setTimeout(() => { T.forceNew = false; }, 800); }
     function key(e) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % Math.max(1, items.length); draw(); }
@@ -223,6 +308,14 @@
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); W.palette(); }
   });
+  addEventListener('keydown', (e) => {
+    // вкладки: Alt+1…9 — перейти, Alt+0 — последняя (Ctrl+цифры браузер не отдаёт)
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code) && shell && !document.querySelector('.overlay')) {
+      const n = +e.code.slice(5);
+      const t = n === 0 ? T.list[T.list.length - 1] : T.list[n - 1];
+      if (t) { e.preventDefault(); e.stopPropagation(); activateTab(t); }
+    }
+  }, true); // раньше редактора и терминала
 
   W.boot();
 })();

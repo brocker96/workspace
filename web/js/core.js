@@ -257,7 +257,8 @@
   }
 
   function query() { const i = location.hash.indexOf('?'); return new URLSearchParams(i >= 0 ? location.hash.slice(i + 1) : ''); }
-  const go = (hash) => { if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; };
+  // go(hash, true) — открыть и пересобрать экран, даже если вкладка раздела уже открыта
+  const go = (hash, fresh) => { if (fresh || location.hash === hash) W.goFresh = true; if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; };
 
   Object.assign(W, { h, append, clear, icon, logo, api, ApiError, toast, sheet, closeSheets, confirm, menu, bytes, plural, duration, ago, pct, copy, download, debounce, sparkline, passwordInput, query, go, isPhone });
 })();

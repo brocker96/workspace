@@ -275,11 +275,12 @@
     // перетаскивание
     let depth = 0;
     const hasFiles = (e) => [...(e.dataTransfer.types || [])].includes('Files');
-    const onEnter = (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; drop.classList.add('on'); };
-    const onOver = (e) => { if (hasFiles(e)) e.preventDefault(); };
-    const onLeave = () => { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('on'); };
-    const onDrop = async (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; drop.classList.remove('on'); const list = await filesFromDrop(e.dataTransfer); if (list.length) enqueue(dir, list); };
+    const onEnter = (e) => { if (!hasFiles(e) || !W.isActivePane(body)) return; e.preventDefault(); depth++; drop.classList.add('on'); };
+    const onOver = (e) => { if (hasFiles(e) && W.isActivePane(body)) e.preventDefault(); };
+    const onLeave = () => { if (!W.isActivePane(body)) return; depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('on'); };
+    const onDrop = async (e) => { if (!hasFiles(e) || !W.isActivePane(body)) return; e.preventDefault(); depth = 0; drop.classList.remove('on'); const list = await filesFromDrop(e.dataTransfer); if (list.length) enqueue(dir, list); };
     const onKey = (e) => {
+      if (!W.isActivePane(body)) return;
       if (document.querySelector('.overlay, .pal-wrap') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); (found || items).forEach((it) => sel.add(pathOf(it))); draw(); }
       else if (e.key === 'Delete' && sel.size) del([...sel], () => { sel.clear(); load(); });

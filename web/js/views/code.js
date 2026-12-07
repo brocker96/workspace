@@ -133,7 +133,7 @@
       project: () => C.project, fullPath: full, openFile: (rel, at) => openFile(rel, at),
       activeRel: () => (C.active && C.active.kind === 'file' ? C.active.rel : null),
       saveAll: async () => { for (const t of C.tabs.filter((x) => x.dirty)) await save(t, false, true); },
-      onChange: () => { paintStatus(); paintRunBtn(); },
+      onChange: () => { paintStatus(); paintRunBtn(); if (W.paintWorkspaceTabs) W.paintWorkspaceTabs(); },
     });
     if (C.project.src === 'local') C.run.load();
   }
@@ -594,6 +594,7 @@
     ui = { page };
     const vv = window.visualViewport;
     const fitVh = () => {
+      if (!W.isActivePane(page) && page.isConnected) return;
       const hgt = vv ? vv.height : innerHeight;
       document.documentElement.style.setProperty('--vvh', hgt + 'px');
       document.body.classList.toggle('t-kb', W.isPhone() && hgt < screen.height * 0.7);
@@ -603,7 +604,7 @@
     fitVh();
     if (vv) vv.addEventListener('resize', fitVh);
     const onKey = (e) => {
-      if (!C.project || !ui) return;
+      if (!C.project || !ui || !W.isActivePane(page)) return;
       const mod = mac ? e.metaKey : e.ctrlKey;
       if (document.querySelector('.overlay')) return;
       if (mod && !e.shiftKey && (e.key === 'p' || e.key === 'з')) { e.preventDefault(); quickOpen(); }
@@ -613,7 +614,7 @@
       else if (e.key === 'F5' && C.run && C.project.src === 'local') { e.preventDefault(); C.run.runMain(); }
       else if (mod && e.code === 'Backquote' && C.run) { e.preventDefault(); C.run.openPanel(!C.run.isOpen()); }
       else if (e.altKey && (e.code === 'KeyW')) { e.preventDefault(); if (C.active) closeTab(C.active); }
-      else if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const t = C.tabs[+e.code.slice(5) - 1]; if (t) { e.preventDefault(); activate(t); } }
+      else if (e.altKey && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const t = C.tabs[+e.code.slice(5) - 1]; if (t) { e.preventDefault(); activate(t); } }
     };
     addEventListener('keydown', onKey, true);
     // переход из «Файлов»: #/m/code?src=…&file=… или &dir=…
@@ -628,11 +629,14 @@
       } else if (dir) { await openProject(src, dir); history.replaceState(null, '', '#/m/code'); }
       else paint();
     })();
-    return { el: page, title: 'Код', destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey, true); document.body.classList.remove('t-kb'); } };
+    return { el: page, title: 'Код', tabTitle: () => (C.project ? C.project.name : ''), tabBusy: () => !!(C.run && C.run.running()),
+      onShow: () => { fitVh(); if (C.active && C.active.ed) requestAnimationFrame(() => C.active.ed.refresh()); if (C.run) requestAnimationFrame(() => C.run.fit()); },
+      destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey, true); document.body.classList.remove('t-kb'); } };
   };
 
   function paint() {
     if (!ui) return;
+    if (W.paintWorkspaceTabs) W.paintWorkspaceTabs();
     const page = ui.page;
     W.clear(page);
     if (!C.project) { page.classList.remove('c-on'); page.append(homeView()); return; }
@@ -683,7 +687,7 @@
   }
   function paintTabs() {
     if (!ui || !ui.tabs) return;
-    put(ui.tabs, ...C.tabs.map((t, i) => h('div.c-tab' + (t === C.active ? '.on' : '') + (t.kind === 'diff' ? '.diff' : ''), { role: 'tab', 'aria-selected': String(t === C.active), title: (t.rel || t.name) + (i < 9 ? ' · Alt+' + (i + 1) : ''), onclick: () => activate(t),
+    put(ui.tabs, ...C.tabs.map((t, i) => h('div.c-tab' + (t === C.active ? '.on' : '') + (t.kind === 'diff' ? '.diff' : ''), { role: 'tab', 'aria-selected': String(t === C.active), title: (t.rel || t.name) + (i < 9 ? ' · Alt+Shift+' + (i + 1) : ''), onclick: () => activate(t),
       onauxclick: (e) => { if (e.button === 1) closeTab(t); } },
     t.kind === 'diff' ? icon('layers', 'c-ic-sm') : h('span.c-fic.sm.lang-' + t.lang, extBadge(t.name)), h('span.ellipsis', t.name),
     h('button.c-x' + (t.dirty ? '.dirty' : ''), { type: 'button', 'aria-label': 'Закрыть', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('x')))));

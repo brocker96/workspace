@@ -135,6 +135,7 @@
     // высота под видимую область (на телефоне клавиатура её уменьшает)
     const vv = window.visualViewport;
     const fitVh = () => {
+      if (page.isConnected && !W.isActivePane(page)) return;
       const hgt = vv ? vv.height : innerHeight;
       document.documentElement.style.setProperty('--vvh', hgt + 'px');
       // открыта экранная клавиатура — прячем нижнюю панель разделов, отдаём место терминалу
@@ -145,14 +146,14 @@
     fitVh();
     if (vv) vv.addEventListener('resize', fitVh);
     const onKey = (e) => {
-      if (!(e.ctrlKey && e.altKey) && !(e.altKey && /^[1-9]$/.test(e.key))) return;
-      if (e.altKey && /^[1-9]$/.test(e.key) && T.tabs[+e.key - 1]) { e.preventDefault(); T.active = T.tabs[+e.key - 1]; paint(); }
+      if (!W.isActivePane(page)) return;
+      if (e.altKey && e.shiftKey && /^Digit[1-9]$/.test(e.code) && T.tabs[+e.code.slice(5) - 1]) { e.preventDefault(); T.active = T.tabs[+e.code.slice(5) - 1]; paint(); }
     };
     addEventListener('keydown', onKey);
     paint();
     if (!T.synced) sync();
     W.hosts.refresh().then(() => { if (!T.tabs.length) paint(); });
-    return { el: page, title: 'Терминал', destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey); document.body.classList.remove('t-fullscreen', 't-kb'); } };
+    return { el: page, title: 'Терминал', onShow: () => requestAnimationFrame(fitVh), tabTitle: () => (T.tabs.length > 1 ? String(T.tabs.length) : T.active ? T.active.title || T.active.name : ''), destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey); document.body.classList.remove('t-fullscreen', 't-kb'); } };
   };
 
   function zoom(d) {
@@ -172,7 +173,7 @@
   }
   function paintTabs() {
     if (!ui) return;
-    ui.tabsEl.replaceChildren(...T.tabs.map((t, i) => h('div.t-tab' + (t === T.active ? '.on' : ''), { role: 'tab', 'aria-selected': String(t === T.active), title: t.title + (i < 9 ? ' · Alt+' + (i + 1) : ''),
+    ui.tabsEl.replaceChildren(...T.tabs.map((t, i) => h('div.t-tab' + (t === T.active ? '.on' : ''), { role: 'tab', 'aria-selected': String(t === T.active), title: t.title + (i < 9 ? ' · Alt+Shift+' + (i + 1) : ''),
       onclick: () => { T.active = t; paint(); } },
     h('i.t-st.' + t.status), h('span.ellipsis', t.title),
     h('button.t-x', { type: 'button', 'aria-label': 'Закрыть вкладку', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('x')))),
