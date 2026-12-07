@@ -51,5 +51,12 @@ export const config = {
   runnerSocket: get('WS_RUNNER_SOCKET', ''),
   // языковой сервер Java (Eclipse JDT LS)
   jdtlsDir: get('WS_JDTLS_DIR', '/opt/workspace-tools/jdtls'),
+  // VPN (Xray): systemd — служба workspace-xray (ставит install.sh), child — дочерний процесс (разработка и тесты)
+  xrayMode: get('WS_XRAY', 'systemd'),
+  xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),
+  xrayApiPort: +get('WS_XRAY_API_PORT', 10085),
+  // только для тестов: пустить через VPN к этим портам 127.0.0.1 (по умолчанию Xray закрывает адреса самого сервера)
+  xrayAllowLocal: get('WS_XRAY_ALLOW_LOCAL', ''),
+  vpnTickMs: +get('WS_VPN_TICK_MS', 60000),
 };
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });

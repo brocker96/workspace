@@ -15,6 +15,8 @@ import { startMonitor, heartbeat } from './lib/monitor.js';
 import { startBot } from './lib/bot.js';
 import { guard } from './lib/access.js';
 import { registerGuests } from './routes/guests.js';
+import { registerVpn, serveSub } from './routes/vpn.js';
+import { startVpn } from './lib/vpn.js';
 
 const r = router();
 registerApi(r);
@@ -25,6 +27,7 @@ registerTerm(r);
 registerCode(r);
 registerServers(r);
 registerGuests(r);
+registerVpn(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -40,6 +43,8 @@ const server = http.createServer(async (req, res) => {
     }
     // публичные ссылки на файлы
     if (p.startsWith('/s/') && (req.method === 'GET' || req.method === 'HEAD')) return await serveShare(req, res, p.slice(3), clientIp(req));
+    // VPN: ссылка-подписка устройства (браузеру — страница с кнопками, клиенту — ключи)
+    if (p.startsWith('/sub/') && (req.method === 'GET' || req.method === 'HEAD')) return await serveSub(req, res, p.slice(5), clientIp(req));
     if (p.startsWith('/api/')) {
       const m = r.match(req.method, p);
       if (!m) return json(res, 404, { error: 'Нет такого метода API' });
@@ -80,6 +85,7 @@ server.listen(config.port, config.host, () => {
   startMonitor();
   startBot();
   startSupervisor();
+  startVpn();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {

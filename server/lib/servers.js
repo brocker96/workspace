@@ -72,6 +72,7 @@ export function portFree(port, proto = 'tcp', selfId = null) {
   port = +port;
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return { free: false, reason: 'Порт — число от 1024 до 65535' };
   if (RESERVED.has(port)) return { free: false, reason: 'Порт занят Workspace или системой' };
+  for (const [key, list] of extraPorts) if (list.some((p) => p.port === port && protos(proto).includes(p.proto))) return { free: false, reason: 'Порт занят: ' + key };
   for (const s of all()) if (s.id !== +selfId && s.ports.some((p) => +p.port === port && protos(p.proto).some((x) => protos(proto).includes(x)))) return { free: false, reason: 'Порт уже у сервера «' + s.name + '»' };
   const self = selfId != null && R.get(jobId(selfId)) && R.get(jobId(selfId)).running;
   const busy = listening();
@@ -95,9 +96,13 @@ function cleanPorts(list, selfId) {
     return { port, proto, name: String(p.name || (i ? 'Порт ' + (i + 1) : 'Основной')).slice(0, 40), open: p.open !== false };
   });
 }
+/** порты других разделов Workspace (VPN): заняты для «Серверов» и открываются в ufw вместе с ними */
+const extraPorts = new Map();
+export function reservePorts(key, list) { extraPorts.set(key, list.map((p) => ({ port: +p.port, proto: p.proto || 'tcp' }))); syncPorts(); }
 /** список портов, которые должны быть открыты в ufw; root-служба workspace-ports применяет его */
 function syncPorts() {
   const want = [];
+  for (const [key, list] of extraPorts) for (const p of list) want.push({ port: p.port, proto: p.proto, server: key });
   for (const s of all()) for (const p of s.ports) if (p.open) for (const x of protos(p.proto)) want.push({ port: p.port, proto: x, server: s.id });
   try { fs.writeFileSync(PORTS_FILE + '.tmp', JSON.stringify({ ts: Date.now(), ports: want })); fs.renameSync(PORTS_FILE + '.tmp', PORTS_FILE); } catch (e) { console.error('ports.json:', e.message); }
 }

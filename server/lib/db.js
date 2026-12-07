@@ -124,6 +124,23 @@ const MIGRATIONS = [
      perms TEXT NOT NULL DEFAULT '[]',  -- console | power | files | db
      PRIMARY KEY (user_id, server_id)
    );`,
+  // #7 — этап 6: VPN. Устройство = свой ключ (uuid) и своя ссылка-подписка (token); трафик копится из статистики Xray
+  `CREATE TABLE vpn_devices (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     platform TEXT NOT NULL DEFAULT '',  -- ios | android | windows | linux | macos
+     uuid TEXT NOT NULL UNIQUE,
+     token TEXT NOT NULL UNIQUE,
+     disabled INTEGER NOT NULL DEFAULT 0,
+     limit_bytes INTEGER NOT NULL DEFAULT 0,
+     expires INTEGER,
+     up INTEGER NOT NULL DEFAULT 0,
+     down INTEGER NOT NULL DEFAULT 0,
+     seen INTEGER,
+     fetched INTEGER,                    -- когда клиент последний раз обновил подписку
+     created INTEGER NOT NULL
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

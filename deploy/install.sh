@@ -12,6 +12,7 @@
 #   --no-caddy      не ставить Caddy (если HTTPS делаешь сам)
 #   --no-dev        без инструментов для кода: JDK 25, Maven, Python venv, языковой сервер Java (~450 МБ)
 #   --no-db         без PostgreSQL, MariaDB и Redis для «Серверов» (~250 МБ)
+#   --no-vpn        без Xray для VPN
 set -Eeuo pipefail
 
 APP_DIR=/opt/workspace
@@ -26,6 +27,7 @@ FIREWALL=0
 CADDY=1
 DEV=1
 DBS=1
+VPN=1
 RUN_HOME=/var/lib/workspace-runner
 TOOLS=/opt/workspace-tools
 while [ $# -gt 0 ]; do
@@ -36,7 +38,8 @@ while [ $# -gt 0 ]; do
     --no-caddy) CADDY=0; shift ;;
     --no-dev) DEV=0; shift ;;
     --no-db) DBS=0; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --no-vpn) VPN=0; shift ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
   esac
 done
@@ -182,6 +185,47 @@ systemctl daemon-reload
 systemctl enable --quiet --now workspace-ports.path
 systemctl start workspace-ports.service || true
 ok "порты серверов: ufw открывает и закрывает их сам (только правила с пометкой workspace-srv)"
+
+# VPN: Xray от отдельного пользователя wsxray; конфиг пишет Workspace в $DATA_DIR/xray (группа wsxray читает)
+if [ $VPN = 1 ]; then
+  step "VPN (Xray)"
+  case "$(uname -m)" in x86_64) XA=64 ;; aarch64|arm64) XA=arm64-v8a ;; *) XA="" ;; esac
+  if [ -z "$XA" ]; then ok "${c_dim}архитектура $(uname -m) — Xray ставь сам в /usr/local/bin/xray${c_0}"; else
+    XTAG=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/XTLS/Xray-core/releases/latest 2>/dev/null | sed -n 's#.*/tag/v##p' || true)
+    XCUR=$(/usr/local/bin/xray version 2>/dev/null | awk 'NR==1 {print $2}' || true)
+    if [ -n "$XTAG" ] && [ "$XTAG" != "$XCUR" ]; then
+      tmpd=$(mktemp -d)
+      XURL="https://github.com/XTLS/Xray-core/releases/download/v$XTAG/Xray-linux-$XA.zip"
+      if curl -fsSL "$XURL" -o "$tmpd/x.zip" && curl -fsSL "$XURL.dgst" -o "$tmpd/x.dgst" \
+         && [ "$(sha256sum "$tmpd/x.zip" | cut -d' ' -f1)" = "$(sed -n 's/^SHA2-256= *//p' "$tmpd/x.dgst")" ]; then
+        command -v unzip >/dev/null || apt-get install -y -qq unzip >/dev/null
+        unzip -qo "$tmpd/x.zip" xray geoip.dat geosite.dat -d "$tmpd/x"
+        install -m 0755 "$tmpd/x/xray" /usr/local/bin/xray
+        install -d -m 0755 /usr/local/share/xray
+        install -m 0644 "$tmpd/x/geoip.dat" "$tmpd/x/geosite.dat" /usr/local/share/xray/
+        ok "Xray $XTAG (контрольная сумма сошлась)"
+        XNEW=1
+      else ok "${c_dim}Xray не скачался или не сошлась контрольная сумма — VPN пока недоступен, повтори install.sh позже${c_0}"; fi
+      rm -rf "$tmpd"
+    elif [ -n "$XCUR" ]; then ok "Xray $XCUR уже свежий"; fi
+    if [ -x /usr/local/bin/xray ]; then
+      id wsxray >/dev/null 2>&1 || useradd --system --no-create-home --home /nonexistent --shell /usr/sbin/nologin wsxray
+      setfacl -m u:wsxray:--x "$DATA_DIR"
+      install -d -m 2750 -o workspace -g wsxray "$DATA_DIR/xray"
+      [ -f "$DATA_DIR/xray/config.json" ] && chgrp wsxray "$DATA_DIR/xray/config.json" && chmod 0640 "$DATA_DIR/xray/config.json"
+      sed -e "s#/var/lib/workspace/#$DATA_DIR/#g" "$APP_DIR/deploy/workspace-xray.service" > /etc/systemd/system/workspace-xray.service
+      chmod 0644 /etc/systemd/system/workspace-xray.service
+      systemctl daemon-reload
+      systemctl enable --quiet workspace-xray
+      grep -qE '^WS_XRAY=' "$CONF" || printf '\n# VPN: служба workspace-xray\nWS_XRAY=systemd\n' >> "$CONF"
+      # конфиг создаст Workspace при запуске и сам перезапустит службу; новый Xray — перезапускаем тут
+      [ "${XNEW:-0}" = 1 ] && [ -f "$DATA_DIR/xray/config.json" ] && systemctl restart workspace-xray || true
+      ok "служба workspace-xray (пользователь wsxray); порт и устройства — в разделе VPN"
+    fi
+  fi
+else
+  ok "${c_dim}--no-vpn: без Xray${c_0}"
+fi
 
 step "Права для мониторинга"
 # журнал: группа systemd-journal выдаётся через SupplementaryGroups в юните
