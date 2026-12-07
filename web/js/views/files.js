@@ -41,21 +41,31 @@
       const it = U.list.find((x) => x.state === 'wait');
       if (!it) break;
       U.active++; it.state = 'run';
-      const x = new XMLHttpRequest();
-      it.xhr = x;
-      x.open('PUT', '/api/files/upload?path=' + enc(it.dir) + '&name=' + enc(it.name) + sq(it.src));
-      x.setRequestHeader('x-ws', '1');
-      x.upload.onprogress = (e) => { it.loaded = e.loaded; paintPanel(); };
-      x.onload = () => {
-        let j = {}; try { j = JSON.parse(x.responseText); } catch { /* */ }
-        if (x.status >= 200 && x.status < 300) { it.state = 'done'; it.loaded = it.total; it.result = j; }
-        else { it.state = 'error'; it.error = j.error || 'Ошибка ' + x.status; }
-        finish(it);
-      };
-      x.onerror = () => { it.state = 'error'; it.error = 'Нет связи'; finish(it); };
-      x.onabort = () => { it.state = 'cancel'; finish(it); };
-      x.send(it.file);
+      send(it);
     }
+  }
+  // большие файлы — частями по 64 МБ: прокси вроде Cloudflare не пропускают запросы больше 100 МБ
+  const CHUNK = 64 << 20;
+  function send(it, off = 0) {
+    const x = new XMLHttpRequest();
+    it.xhr = x;
+    const big = it.total > CHUNK;
+    if (big && !it.up) it.up = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const end = big ? Math.min(off + CHUNK, it.total) : it.total;
+    x.open('PUT', '/api/files/upload?path=' + enc(it.dir) + '&name=' + enc(it.name) + sq(it.src) + (big ? '&up=' + it.up + '&off=' + off + '&total=' + it.total : ''));
+    x.setRequestHeader('x-ws', '1');
+    x.upload.onprogress = (e) => { it.loaded = off + e.loaded; paintPanel(); };
+    x.onload = () => {
+      let j = {}; try { j = JSON.parse(x.responseText); } catch { /* */ }
+      if (x.status >= 200 && x.status < 300) {
+        if (big && end < it.total) return send(it, end);
+        it.state = 'done'; it.loaded = it.total; it.result = j;
+      } else { it.state = 'error'; it.error = j.error || 'Ошибка ' + x.status; }
+      finish(it);
+    };
+    x.onerror = () => { it.state = 'error'; it.error = 'Нет связи'; finish(it); };
+    x.onabort = () => { it.state = 'cancel'; finish(it); };
+    x.send(big ? it.file.slice(off, end) : it.file);
   }
   function finish(it) {
     U.active--; it.xhr = null;

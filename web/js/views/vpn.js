@@ -38,6 +38,7 @@
     function renderTop() {
       const out = [];
       if (!st.installed) out.push(h('div.glass.card.vpn-warn', icon('alert'), h('div', h('b', 'Xray не установлен'), h('span', 'Обнови Workspace на сервере: ', h('code.mono', 'sudo ./deploy/install.sh'), ' — поставит Xray и службу workspace-xray. Устройства можно завести уже сейчас.'))));
+      if (st.cfNoIp) out.push(h('div.glass.card.vpn-warn', icon('alert'), h('div', h('b', 'Впиши IP сервера'), h('span', 'Домен за Cloudflare (оранжевое облако), а VPN через него не ходит. Не нашёл внешний IP на сетевых картах — открой «Настройки» и впиши IP в «Адрес для устройств».'))));
       const total = st.devices.reduce((a, d) => a + d.up + d.down, 0);
       const live = st.enabled && st.running;
       const sw = h('input', { type: 'checkbox', checked: st.enabled, 'aria-label': 'VPN включён', onchange: async (e) => {
@@ -174,7 +175,7 @@
       W.sheet({ title: 'Настройки VPN', body: [
         h('label.field', h('span', 'Порт'), port, h('span.faint', 'Отдельный порт TCP — ufw откроет его сам. Порт 443 занят сайтом Workspace.')),
         h('label.field', h('span', 'Маскировка (SNI)'), sni, chips, h('span.faint', 'Сайт, под который маскируется VPN: снаружи соединение выглядит как HTTPS к нему. Нужен сайт с TLS 1.3, доступный из твоей страны.')),
-        h('label.field', h('span', 'Адрес для устройств'), host, h('span.faint', 'Домен или IP этого сервера. Если домен за Cloudflare — впиши IP.')),
+        h('label.field', h('span', 'Адрес для устройств'), host, h('span.faint', st.cloudflare ? 'Домен за Cloudflare, поэтому по умолчанию — IP сервера: VPN через оранжевое облако не ходит.' : 'Домен или IP этого сервера. Если домен за Cloudflare (оранжевое облако) — впиши IP.')),
         h('details.vpn-more', h('summary', 'Дополнительно'), h('label.field', h('span', 'Куда отвечать чужим (target)'), target)),
         h('p.muted.small', 'Устройства подхватят изменения сами при обновлении подписки (Hiddify — раз в 12 часов или кнопкой ↻).')],
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {

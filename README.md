@@ -99,6 +99,21 @@ sudo ./deploy/install.sh --domain workspace.example.com --firewall
 
 В конце скрипт печатает **одноразовую ссылку** `https://домен/#/setup?token=…`. По ней ты создаёшь владельца, подключаешь 2FA и сохраняешь коды восстановления, после чего ссылка перестаёт работать.
 
+### За Cloudflare (оранжевое облако)
+
+```bash
+sudo ./deploy/install.sh --domain workspace.example.com --cloudflare \
+  --cf-cert origin.pem --cf-key origin.key   # Origin-сертификат: Cloudflare → SSL/TLS → Origin Server
+```
+
+- **Сертификат.** С Origin-сертификатом ставь в Cloudflare режим SSL/TLS «Full (strict)». Без него Caddy выпустит свой — тогда режим «Full». Let's Encrypt за прокси не нужен.
+- **Реальные IP.** Caddy верит заголовку `CF-Connecting-IP` только от адресов Cloudflare (список берётся с cloudflare.com при установке), поэтому журнал входов, Telegram и защита от перебора видят настоящий IP. В обход прокси подделать IP заголовком нельзя.
+- **`--cf-lock`.** Порты 80 и 443 открыты в ufw только для Cloudflare: сайт не открыть напрямую по IP сервера.
+- **Большие файлы.** Cloudflare пропускает запросы до 100 МБ, поэтому файлы больше 64 МБ загружаются частями.
+- **VPN.** Через оранжевое облако VPN не ходит, поэтому устройства подключаются к IP сервера (Workspace берёт его с сетевой карты, в настройках VPN можно вписать свой).
+- **Настройки Cloudflare.** Выключи Rocket Loader (ломает скрипты из-за CSP). Если VPN-клиенты не могут обновить подписку — выключи Bot Fight Mode.
+- **Выключить режим:** `--no-cloudflare`, вернётся Let's Encrypt.
+
 ### Обновление
 
 ```bash

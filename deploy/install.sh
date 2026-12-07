@@ -13,6 +13,10 @@
 #   --no-dev        без инструментов для кода: JDK 25, Maven, Python venv, языковой сервер Java (~450 МБ)
 #   --no-db         без PostgreSQL, MariaDB и Redis для «Серверов» (~250 МБ)
 #   --no-vpn        без Xray для VPN
+#   --cloudflare    домен за прокси Cloudflare (оранжевое облако): реальные IP посетителей, VPN по IP сервера
+#   --cf-cert FILE --cf-key FILE   Origin-сертификат Cloudflare (режим SSL «Full (strict)»); без них — свой (режим «Full»)
+#   --cf-lock       80 и 443 открыты только для Cloudflare (сайт не открыть в обход прокси)
+#   --no-cloudflare выключить режим Cloudflare
 set -Eeuo pipefail
 
 APP_DIR=/opt/workspace
@@ -28,6 +32,10 @@ CADDY=1
 DEV=1
 DBS=1
 VPN=1
+CF=""
+CF_CERT=""
+CF_KEY=""
+CF_LOCK=0
 RUN_HOME=/var/lib/workspace-runner
 TOOLS=/opt/workspace-tools
 while [ $# -gt 0 ]; do
@@ -39,7 +47,12 @@ while [ $# -gt 0 ]; do
     --no-dev) DEV=0; shift ;;
     --no-db) DBS=0; shift ;;
     --no-vpn) VPN=0; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --cloudflare) CF=1; shift ;;
+    --no-cloudflare) CF=0; shift ;;
+    --cf-cert) CF_CERT="${2:-}"; CF=1; shift 2 ;;
+    --cf-key) CF_KEY="${2:-}"; CF=1; shift 2 ;;
+    --cf-lock) CF_LOCK=1; CF=1; shift ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
   esac
 done
@@ -110,6 +123,11 @@ else
   if grep -qE '^WS_DOMAIN=' "$CONF"; then sed -i "s/^WS_DOMAIN=.*/WS_DOMAIN=$DOMAIN/" "$CONF"; else echo "WS_DOMAIN=$DOMAIN" >> "$CONF"; fi
   ok "оставил твой $CONF"
 fi
+# Cloudflare: флаг → старый конфиг
+[ -n "$CF" ] || { grep -qE '^WS_CLOUDFLARE=(1|true|yes|on)' "$CONF" && CF=1 || CF=0; }
+[ $CF_LOCK = 1 ] || { [ "$CF" = 1 ] && grep -qE '^WS_CF_LOCK=true' "$CONF" && CF_LOCK=1 || true; }
+sed -i -e '/^WS_CLOUDFLARE=/d' -e '/^WS_CF_LOCK=/d' "$CONF"
+if [ "$CF" = 1 ]; then echo "WS_CLOUDFLARE=true" >> "$CONF"; [ $CF_LOCK = 1 ] && echo "WS_CF_LOCK=true" >> "$CONF"; fi
 chown root:workspace "$CONF"; chmod 0640 "$CONF"
 PORT=$(grep -E '^WS_PORT=' "$CONF" | cut -d= -f2 || true); PORT=${PORT:-8787}
 
@@ -251,6 +269,42 @@ if [ $CADDY = 1 ]; then
   install -d /etc/caddy/sites /var/log/caddy
   chown caddy:caddy /var/log/caddy 2>/dev/null || true
   sed -e "s/workspace.example.com/$DOMAIN/" -e "s/127.0.0.1:8787/127.0.0.1:$PORT/" -e '/^#/d' "$APP_DIR/deploy/Caddyfile.example" > /etc/caddy/sites/workspace.caddy
+  if [ "$CF" = 1 ]; then
+    # сертификат для связи Cloudflare → сервер: Origin-сертификат (Full strict) или свой от Caddy (Full)
+    if [ -n "$CF_CERT$CF_KEY" ]; then
+      [ -f "$CF_CERT" ] && [ -f "$CF_KEY" ] || die "Нужны оба файла: --cf-cert и --cf-key"
+      install -d -m 0750 -o root -g caddy /etc/caddy/certs
+      install -m 0640 -o root -g caddy "$CF_CERT" /etc/caddy/certs/cf-origin.pem
+      install -m 0640 -o root -g caddy "$CF_KEY" /etc/caddy/certs/cf-origin.key
+    fi
+    if [ -f /etc/caddy/certs/cf-origin.pem ]; then TLS="tls /etc/caddy/certs/cf-origin.pem /etc/caddy/certs/cf-origin.key"; SSLMODE="Full (strict)"
+    else TLS="tls internal"; SSLMODE="Full"; fi
+    # адреса Cloudflare: только им верим заголовок CF-Connecting-IP (с настоящим IP посетителя)
+    CF_IPS=$( { curl -fsS https://www.cloudflare.com/ips-v4; echo; curl -fsS https://www.cloudflare.com/ips-v6; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+/[0-9]+$' | tr '\n' ' ' || true)
+    [ -n "$CF_IPS" ] || CF_IPS="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+    cat > /etc/caddy/sites/workspace.caddy <<CADDY
+# Workspace за Cloudflare (оранжевое облако). Создано install.sh --cloudflare
+$DOMAIN {
+	$TLS
+	encode zstd gzip
+	@cf remote_ip $CF_IPS
+	handle @cf {
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:$PORT
+	}
+	log {
+		output file /var/log/caddy/workspace.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}
+CADDY
+  fi
   if ! grep -qE '^\s*import\s+(/etc/caddy/)?sites/\*' /etc/caddy/Caddyfile 2>/dev/null; then
     if grep -qE '^:80\s*\{' /etc/caddy/Caddyfile 2>/dev/null && grep -q 'file_server' /etc/caddy/Caddyfile; then
       cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%s)"
@@ -262,13 +316,23 @@ if [ $CADDY = 1 ]; then
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile не прошёл проверку: caddy validate --config /etc/caddy/Caddyfile"
   systemctl enable --quiet caddy
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
-  ok "https://$DOMAIN (сертификат Caddy получит сам при первом заходе)"
+  if [ "$CF" = 1 ]; then ok "https://$DOMAIN через Cloudflare — в панели Cloudflare: SSL/TLS → режим «$SSLMODE»"
+  else ok "https://$DOMAIN (сертификат Caddy получит сам при первом заходе)"; fi
 fi
 
 step "Фаервол"
 SSH_PORT=$(ss -tlnpH 2>/dev/null | awk '/sshd/ {split($4,a,":"); print a[length(a)]; exit}')
 SSH_PORT=${SSH_PORT:-22}
-ufw allow "$SSH_PORT/tcp" >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
+ufw allow "$SSH_PORT/tcp" >/dev/null
+# старые правила «только Cloudflare» — убираем и ставим заново, если нужно
+ufw status numbered 2>/dev/null | grep -q "workspace-cf" && while n=$(ufw status numbered | grep "workspace-cf" | head -1 | sed -E 's/^\[ *([0-9]+)\].*/\1/') && [ -n "$n" ]; do ufw --force delete "$n" >/dev/null; done
+if [ "$CF" = 1 ] && [ $CF_LOCK = 1 ] && [ -n "${CF_IPS:-}" ]; then
+  for p in 80/tcp 443/tcp 443/udp; do ufw delete allow "$p" >/dev/null 2>&1 || true; done
+  for ip in $CF_IPS; do for p in 80 443; do ufw allow proto tcp from "$ip" to any port "$p" comment workspace-cf >/dev/null; done; done
+  ok "80 и 443 открыты только для Cloudflare"
+else
+  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
+fi
 if [ $FIREWALL = 1 ]; then ufw --force enable >/dev/null; ok "ufw включён: SSH ($SSH_PORT), 80, 443"
 elif ufw status | grep -q 'Status: active'; then ok "ufw уже включён, правила добавлены"
 else ok "правила добавлены, но ufw выключен (включить: --firewall)"; fi
@@ -284,4 +348,5 @@ if [ -n "$TOKEN" ]; then
 else
   echo "${c_b}Обновлено и перезапущено:${c_0} https://$DOMAIN"
 fi
+[ "$CF" = 1 ] && echo "${c_dim}Cloudflare: выключи Rocket Loader (Speed); если VPN-клиенты не могут обновить подписку — выключи Bot Fight Mode (Security).${c_0}"
 echo "${c_dim}Telegram: впиши TELEGRAM_BOT_TOKEN в $CONF и выполни: sudo systemctl restart workspace${c_0}"

@@ -72,10 +72,10 @@ await shot(page, '5-telegram');
 
 await page.goto(URL + '/#/settings/sessions');
 await page.getByText('это устройство').waitFor();
-await page.goto(URL + '/#/m/vpn');
+await page.goto(URL + '/#/m/mail');
 await page.getByText('Дорожная карта').waitFor();
 await shot(page, '6-module');
-ok(true, 'страница модуля VPN');
+ok(true, 'страница модуля «Почта» (ещё в пути)');
 
 // мониторинг
 await page.goto(URL + '/#/m/monitor');

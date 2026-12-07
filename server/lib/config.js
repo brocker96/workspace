@@ -45,6 +45,8 @@ export const config = {
   telegramToken: get('TELEGRAM_BOT_TOKEN', ''),
   // адрес Bot API (для своего локального Bot API сервера или тестов)
   telegramApi: get('TELEGRAM_API', 'https://api.telegram.org').replace(/\/+$/, ''),
+  // домен за прокси Cloudflare (оранжевое облако): VPN тогда подключается к IP сервера, а не к домену
+  cloudflare: bool(get('WS_CLOUDFLARE', 'false')),
   trustProxy: bool(get('WS_TRUST_PROXY', domain ? 'true' : 'false')),
   dev: bool(get('WS_DEV', 'false')),
   // служба запуска кода (workspace-runner); пусто — раннер запускается дочерним процессом (разработка)

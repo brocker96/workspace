@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { db, getSetting, setSetting, logEvent } from './db.js';
 import { config } from './config.js';
@@ -48,8 +49,15 @@ const targetOf = (s) => s.target || s.sni + ':443';
 const hostRe = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i;
 const ip4Re = /^(\d{1,3})(\.\d{1,3}){3}$/;
 const validHost = (h) => hostRe.test(h) || ip4Re.test(h) || /^[0-9a-f:]+$/i.test(h) && h.includes(':');
-/** адрес, к которому подключаются клиенты: из настроек → домен Workspace → адрес из запроса */
-export const hostFor = (s, reqHost) => s.host || config.domain || String(reqHost || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+/** внешний IPv4 этого сервера (с сетевых интерфейсов; за NAT его там нет) */
+export function publicIp() {
+  const priv = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal && !priv.test(a.address)) return a.address;
+  return '';
+}
+/** адрес, к которому подключаются клиенты: из настроек → (за Cloudflare — IP сервера) → домен Workspace → адрес из запроса.
+ *  Через оранжевое облако Cloudflare VPN не пройдёт: прокси пускает только HTTP(S) на свои порты */
+export const hostFor = (s, reqHost) => s.host || (config.cloudflare && publicIp()) || config.domain || String(reqHost || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
 
 /* ---------- конфиг Xray ---------- */
 const activeDevices = () => db.prepare(`SELECT d.* FROM vpn_devices d JOIN users u ON u.id = d.user_id
@@ -244,7 +252,7 @@ export async function overview(reqHost) {
   return {
     installed: inst, version: await xrayVersion(), mode: config.xrayMode, running: inst ? await alive() : false,
     enabled: !!s.enabled, port: s.port, sni: s.sni, target: s.target, host: s.host, hostAuto: hostFor({ ...s, host: '' }, reqHost),
-    publicKey: s.publicKey, restarts, devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
+    publicKey: s.publicKey, restarts, cloudflare: config.cloudflare, cfNoIp: config.cloudflare && !s.host && !publicIp(), devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
   };
 }
 export async function update(b, meta = {}) {
