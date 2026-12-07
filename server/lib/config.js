@@ -54,6 +54,13 @@ export const config = {
   // языковой сервер Java (Eclipse JDT LS)
   jdtlsDir: get('WS_JDTLS_DIR', '/opt/workspace-tools/jdtls'),
   // VPN (Xray): systemd — служба workspace-xray (ставит install.sh), child — дочерний процесс (разработка и тесты)
+  // почта (этап 7): имя сервера почты из install.sh --mail; WS_MAIL_SYNC — команда синхронизации для тестов и разработки
+  // (по умолчанию Workspace только пишет mail.json, а root-служба workspace-mail переносит его в Postfix и Dovecot)
+  mailHost: get('WS_MAIL_HOST', ''),
+  mailSync: get('WS_MAIL_SYNC', ''),
+  mailIp: get('WS_MAIL_IP', ''),
+  imapHost: get('WS_IMAP_HOST', '127.0.0.1'),
+  dnsServers: get('WS_DNS_SERVERS', ''),
   xrayMode: get('WS_XRAY', 'systemd'),
   xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),
   xrayApiPort: +get('WS_XRAY_API_PORT', 10085),

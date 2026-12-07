@@ -1514,3 +1514,36 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
 .vpn-sni-row.on { border-color: rgba(59, 130, 246, .6); background: rgba(59, 130, 246, .12); }
 .vpn-rules { display: grid; gap: 10px; }
 .vpn-rule > span { display: grid; gap: 2px; }
+
+/* ---------- Почта ---------- */
+.mail-card { margin-bottom: 16px; }
+.mail-empty { padding: 6px 4px 2px; }
+.mail-empty p { color: var(--text-2); margin: 0 0 12px; }
+.mail-cmd { margin: 6px auto 10px; max-width: 520px; }
+.mail-addr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 8px; }
+.mail-dns { display: grid; gap: 10px; margin-top: 12px; }
+.mail-rec { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(3, 6, 16, .3); }
+.mail-rec.ok { border-color: rgba(52, 211, 153, .3); }
+.mail-rec.bad { border-color: rgba(248, 113, 113, .35); }
+.mail-rec.warn { border-color: rgba(251, 191, 36, .35); }
+.mail-rec-h { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mail-rec-h b { font-size: 14px; overflow-wrap: anywhere; }
+.mail-type { flex: none; padding: 2px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; letter-spacing: .03em; color: #93c5fd; background: rgba(59, 130, 246, .16); }
+.mail-val { font-size: 12px; }
+.mail-val .mono { overflow-wrap: anywhere; word-break: break-all; }
+.mail-note { color: #fca5a5; font-size: 13px; }
+.mail-rec.warn .mail-note { color: #fcd34d; }
+.mail-found { overflow-wrap: anywhere; word-break: break-all; }
+.mail-dns-sum { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 14px; }
+.mail-dns-sum:empty { display: none; }
+.mail-dns-sum .ic { flex: none; width: 18px; height: 18px; }
+.mail-dns-sum.ok { background: rgba(16, 185, 129, .12); color: #6ee7b7; }
+.mail-dns-sum.bad { background: rgba(239, 68, 68, .1); color: #fca5a5; }
+.mail-kvs { display: grid; gap: 2px; }
+.mail-kvs .section-title { margin: 12px 0 4px; }
+.mail-kv { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 34px; font-size: 14px; }
+.mail-kv > span { color: var(--muted); }
+.mail-kv > b { font-weight: 600; overflow-wrap: anywhere; }
+.mail-pw { display: grid; gap: 8px; margin-bottom: 8px; padding: 12px 14px; border-radius: 14px; background: rgba(251, 191, 36, .08); border: 1px solid rgba(251, 191, 36, .3); font-size: 13.5px; color: #fde68a; }
+.mail-pw .secret { font-size: 15px; }
+@media (max-width: 640px) { .mail-addr { grid-template-columns: minmax(0, 1fr); } }

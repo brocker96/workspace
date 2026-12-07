@@ -17,6 +17,9 @@
 #   --cf-cert FILE --cf-key FILE   Origin-сертификат Cloudflare (режим SSL «Full (strict)»); без них — свой (режим «Full»)
 #   --cf-lock       80 и 443 открыты только для Cloudflare (сайт не открыть в обход прокси)
 #   --no-cloudflare выключить режим Cloudflare
+#   --mail HOST     почтовый сервер (Postfix, Dovecot, Rspamd) с именем HOST, например mail.example.com;
+#                   A-запись HOST — прямо на сервер (в Cloudflare — серое облако). Повторно указывать не нужно
+#   --no-mail       больше не настраивать почту при обновлениях (сама почта и ящики остаются)
 set -Eeuo pipefail
 
 APP_DIR=/opt/workspace
@@ -36,6 +39,7 @@ CF=""
 CF_CERT=""
 CF_KEY=""
 CF_LOCK=0
+MAIL=""
 RUN_HOME=/var/lib/workspace-runner
 TOOLS=/opt/workspace-tools
 while [ $# -gt 0 ]; do
@@ -52,6 +56,9 @@ while [ $# -gt 0 ]; do
     --cf-cert) CF_CERT="${2:-}"; CF=1; shift 2 ;;
     --cf-key) CF_KEY="${2:-}"; CF=1; shift 2 ;;
     --cf-lock) CF_LOCK=1; CF=1; shift ;;
+    --mail) MAIL="${2:-}"; shift 2 ;;
+    --mail=*) MAIL="${1#*=}"; shift ;;
+    --no-mail) MAIL=-; shift ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
   esac
@@ -128,6 +135,12 @@ fi
 [ $CF_LOCK = 1 ] || { [ "$CF" = 1 ] && grep -qE '^WS_CF_LOCK=true' "$CONF" && CF_LOCK=1 || true; }
 sed -i -e '/^WS_CLOUDFLARE=/d' -e '/^WS_CF_LOCK=/d' "$CONF"
 if [ "$CF" = 1 ]; then echo "WS_CLOUDFLARE=true" >> "$CONF"; [ $CF_LOCK = 1 ] && echo "WS_CF_LOCK=true" >> "$CONF"; fi
+# почта: флаг → старый конфиг
+[ -n "$MAIL" ] || MAIL=$(sed -n 's/^WS_MAIL_HOST=//p' "$CONF" | tail -1)
+[ "$MAIL" = "-" ] && MAIL=""
+MAIL=$(echo "$MAIL" | tr 'A-Z' 'a-z')
+sed -i '/^WS_MAIL_HOST=/d' "$CONF"
+[ -n "$MAIL" ] && echo "WS_MAIL_HOST=$MAIL" >> "$CONF"
 chown root:workspace "$CONF"; chmod 0640 "$CONF"
 PORT=$(grep -E '^WS_PORT=' "$CONF" | cut -d= -f2 || true); PORT=${PORT:-8787}
 
@@ -245,6 +258,12 @@ else
   ok "${c_dim}--no-vpn: без Xray${c_0}"
 fi
 
+if [ -n "$MAIL" ]; then
+  step "Почта → $MAIL"
+  bash "$APP_DIR/deploy/mail-setup.sh" --host "$MAIL" --data "$DATA_DIR" --app "$APP_DIR" >/dev/null || die "почта не настроилась: sudo bash $APP_DIR/deploy/mail-setup.sh --host $MAIL"
+  ok "Postfix + Dovecot + Rspamd; порты 25, 465, 587, 993; домены и ящики — в разделе «Почта»"
+fi
+
 step "Права для мониторинга"
 # журнал: группа systemd-journal выдаётся через SupplementaryGroups в юните
 if [ -d /etc/polkit-1/rules.d ] || apt-get install -y -qq polkitd >/dev/null 2>&1; then
@@ -313,6 +332,10 @@ CADDY
       printf '\nimport sites/*\n' >> /etc/caddy/Caddyfile   # свой Caddyfile — только дописываем
     fi
   fi
+  # сертификат для почты: Caddy получает его на имя сервера почты, служба workspace-mail забирает себе
+  if [ -n "$MAIL" ] && [ "$MAIL" != "$DOMAIN" ]; then
+    printf '# Сертификат для почты (IMAP, SMTP). Создано install.sh --mail\n%s {\n\trespond "Workspace mail" 200\n}\n' "$MAIL" > /etc/caddy/sites/mail.caddy
+  else rm -f /etc/caddy/sites/mail.caddy; fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile не прошёл проверку: caddy validate --config /etc/caddy/Caddyfile"
   systemctl enable --quiet caddy
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
@@ -333,6 +356,11 @@ if [ "$CF" = 1 ] && [ $CF_LOCK = 1 ] && [ -n "${CF_IPS:-}" ]; then
 else
   ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
 fi
+if [ -n "$MAIL" ]; then
+  for p in 25 465 587 993; do ufw allow "$p/tcp" comment workspace-mail >/dev/null; done
+  ok "почта: 25, 465, 587, 993"
+  [ $CF_LOCK = 1 ] && ok "${c_dim}--cf-lock: 80 открыт только Cloudflare — сертификат для $MAIL Caddy не получит, почта останется на временном${c_0}"
+fi
 if [ $FIREWALL = 1 ]; then ufw --force enable >/dev/null; ok "ufw включён: SSH ($SSH_PORT), 80, 443"
 elif ufw status | grep -q 'Status: active'; then ok "ufw уже включён, правила добавлены"
 else ok "правила добавлены, но ufw выключен (включить: --firewall)"; fi
@@ -349,4 +377,5 @@ else
   echo "${c_b}Обновлено и перезапущено:${c_0} https://$DOMAIN"
 fi
 [ "$CF" = 1 ] && echo "${c_dim}Cloudflare: выключи Rocket Loader (Speed); если VPN-клиенты не могут обновить подписку — выключи Bot Fight Mode (Security).${c_0}"
+[ -n "$MAIL" ] && echo "${c_dim}Почта: многие хостеры закрывают исходящий порт 25 — статус и DNS-записи в разделе «Почта».${c_0}"
 echo "${c_dim}Telegram: впиши TELEGRAM_BOT_TOKEN в $CONF и выполни: sudo systemctl restart workspace${c_0}"

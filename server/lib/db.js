@@ -186,6 +186,33 @@ const MIGRATIONS = [
    UPDATE vpn_devices SET used = up + down;
    ALTER TABLE users ADD COLUMN vpn_max INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE users ADD COLUMN vpn_limit INTEGER NOT NULL DEFAULT 0;`,
+  // #10 — этап 7a: почта. Пароли ящиков — только хеши SCRAM-SHA-256 (их проверяет Dovecot);
+  // пересылка: local '' — «всё остальное» на домене, targets — JSON-список адресов
+  `CREATE TABLE mail_domains (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL UNIQUE,
+     created INTEGER NOT NULL
+   );
+   CREATE TABLE mailboxes (
+     id INTEGER PRIMARY KEY,
+     domain_id INTEGER NOT NULL REFERENCES mail_domains(id) ON DELETE CASCADE,
+     local TEXT NOT NULL,
+     name TEXT NOT NULL DEFAULT '',      -- имя отправителя в письмах
+     hash TEXT NOT NULL,
+     quota_mb INTEGER NOT NULL DEFAULT 0,
+     active INTEGER NOT NULL DEFAULT 1,
+     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+     created INTEGER NOT NULL,
+     UNIQUE (domain_id, local)
+   );
+   CREATE TABLE mail_aliases (
+     id INTEGER PRIMARY KEY,
+     domain_id INTEGER NOT NULL REFERENCES mail_domains(id) ON DELETE CASCADE,
+     local TEXT NOT NULL,
+     targets TEXT NOT NULL,
+     created INTEGER NOT NULL,
+     UNIQUE (domain_id, local)
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

@@ -17,6 +17,8 @@ import { guard } from './lib/access.js';
 import { registerGuests } from './routes/guests.js';
 import { registerVpn, serveSub } from './routes/vpn.js';
 import { startVpn } from './lib/vpn.js';
+import { registerMail } from './routes/mail.js';
+import { startMail } from './lib/mail.js';
 
 const r = router();
 registerApi(r);
@@ -28,6 +30,7 @@ registerCode(r);
 registerServers(r);
 registerGuests(r);
 registerVpn(r);
+registerMail(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -86,6 +89,7 @@ server.listen(config.port, config.host, () => {
   startBot();
   startSupervisor();
   startVpn();
+  startMail();
   console.log(`Workspace ${config.version} слушает http://${config.host}:${config.port}` + (config.domain ? ` (домен ${config.domain})` : ''));
   if (config.configFile) console.log('Конфиг: ' + config.configFile);
   if (!hasOwner()) {
