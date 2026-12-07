@@ -1,4 +1,5 @@
-/* Workspace — «Серверы»: Minecraft (Paper, Velocity), jar, Python, Node и свои команды — как в Pterodactyl.
+/* Workspace — «Серверы»: Minecraft (Paper, Velocity), jar, Python, Node, свои команды и базы данных
+ * (PostgreSQL, MariaDB, Redis) — как в Pterodactyl.
  * Список с нагрузкой и игроками, мастер создания, консоль, файлы со своим редактором, плагины, настройки игры,
  * порты (ufw открывает сам), автозапуск и автоперезапуск. */
 (function () {
@@ -9,8 +10,8 @@
   const enc = encodeURIComponent;
   const te = new TextEncoder();
 
-  const KIND_IC = { paper: 'cube', velocity: 'layers', jar: 'package', python: 'code', node: 'code', custom: 'terminal' };
-  const KIND_CLR = { paper: '#4ade80', velocity: '#60a5fa', jar: '#fbbf24', python: '#38bdf8', node: '#a3e635', custom: '#c084fc' };
+  const KIND_IC = { paper: 'cube', velocity: 'layers', jar: 'package', python: 'code', node: 'code', custom: 'terminal', postgres: 'database', mariadb: 'database', redis: 'database' };
+  const KIND_CLR = { paper: '#4ade80', velocity: '#60a5fa', jar: '#fbbf24', python: '#38bdf8', node: '#a3e635', custom: '#c084fc', postgres: '#6d9eeb', mariadb: '#f59e0b', redis: '#f87171' };
   const KIND_TEXT = {
     paper: 'Сервер Minecraft на Paper: плагины, быстрый и стабильный',
     velocity: 'Прокси для нескольких серверов Minecraft',
@@ -18,6 +19,9 @@
     python: 'Бот, сайт или скрипт на Python (.venv подхватится)',
     node: 'Бот или сайт на Node.js',
     custom: 'Любая команда bash: ./start.sh, бинарник, docker…',
+    postgres: 'База для сайтов и ботов: пользователи, пароли, копии',
+    mariadb: 'MySQL-совместимая база: WordPress, Laravel, плагины MC',
+    redis: 'Быстрый кэш и очереди в памяти, с паролем',
   };
   const STATE = { running: ['Работает', 'ok'], stopped: ['Остановлен', 'off'], starting: ['Запускается', 'warn'], stopping: ['Останавливается', 'warn'], installing: ['Устанавливается', 'warn'], crashed: ['Падает', 'bad'] };
   const GAME_PROPS = [
@@ -106,13 +110,14 @@
   async function createSheet() {
     let meta;
     try { meta = await api.get('servers/meta'); } catch (e) { return W.toast(e.message, 'bad'); }
-    const f = { kind: 'paper', name: '', version: '', ram: 2048, port: '', eula: false, autostart: true, entry: 'main.py', cmd: '', jar: 'app.jar', sample: true };
+    const f = { kind: 'paper', name: '', version: '', ram: 2048, port: '', eula: false, autostart: true, entry: 'main.py', cmd: '', jar: 'app.jar', sample: true, external: false };
     const totalMb = mb(meta.ram);
     const kinds = h('div.srv-kinds');
     const body = h('div.srv-form');
     let vers = {};
-    const paintKinds = () => kinds.replaceChildren(...Object.keys(meta.kinds).map((k) => h('button.srv-kind' + (f.kind === k ? '.on' : ''), { type: 'button', onclick: () => { f.kind = k; f.ram = k === 'velocity' ? 512 : k === 'paper' ? 2048 : 0; f.entry = k === 'node' ? 'index.js' : 'main.py'; paintKinds(); paint(); suggest(); } },
-      kindIcon(k), h('div', h('b', meta.kinds[k].title), h('span.faint', KIND_TEXT[k])))));
+    const dbMissing = (k) => meta.kinds[k].db && meta.dbs && meta.dbs[k] && !meta.dbs[k].ok;
+    const paintKinds = () => kinds.replaceChildren(...Object.keys(meta.kinds).map((k) => h('button.srv-kind' + (f.kind === k ? '.on' : '') + (dbMissing(k) ? '.off' : ''), { type: 'button', title: dbMissing(k) ? 'Не установлено: ' + meta.dbs[k].hint : '', onclick: () => { f.kind = k; f.ram = k === 'velocity' ? 512 : k === 'paper' ? 2048 : 0; f.entry = k === 'node' ? 'index.js' : 'main.py'; paintKinds(); paint(); suggest(); } },
+      kindIcon(k), h('div', h('b', meta.kinds[k].title), h('span.faint', dbMissing(k) ? 'Не установлено — ' + meta.dbs[k].hint : KIND_TEXT[k])))));
     const portNote = h('span.faint');
     const portInp = h('input.input.mono', { type: 'number', min: 1024, max: 65535, oninput: (e) => { f.port = e.target.value; checkPort(); } });
     const checkPort = W.debounce(async () => {
@@ -138,14 +143,17 @@
     async function paint() {
       const k = meta.kinds[f.kind];
       const ram = h('input.input', { type: 'number', min: 128, step: 128, max: totalMb, value: f.ram || '', placeholder: 'без ограничения', oninput: (e) => { f.ram = +e.target.value || 0; } });
-      const rows = [field('Название', inp('name', f.kind === 'paper' ? 'Выживание' : f.kind === 'python' ? 'Telegram-бот' : 'Мой сервер', { maxlength: 60 }))];
+      const rows = [field('Название', inp('name', f.kind === 'paper' ? 'Выживание' : f.kind === 'python' ? 'Telegram-бот' : k.db ? 'База сайта' : 'Мой сервер', { maxlength: 60 }))];
       if (k.mc) rows.push(field('Версия', await verSelect(), h('span.faint', 'Ядро скачается с PaperMC — последняя стабильная сборка')));
       if (k.java || f.kind === 'node') rows.push(field('Память, МБ', ram, h('span.faint', k.java ? 'Лимит -Xmx для Java. На сервере всего ' + totalMb + ' МБ' : 'Лимит кучи Node (--max-old-space-size)')));
+      if (k.db) rows.push(field('Память, МБ', ram, h('span.faint', f.kind === 'redis' ? 'maxmemory — сколько данных Redis держит в памяти' : f.kind === 'postgres' ? 'Ориентир для кэша (shared_buffers = ¼)' : 'Ориентир для кэша InnoDB (½)')));
       if (f.kind === 'python' || f.kind === 'node') rows.push(field('Файл запуска', inp('entry', f.kind === 'node' ? 'index.js' : 'main.py')));
       if (f.kind === 'jar') rows.push(field('jar-файл', inp('jar', 'app.jar'), h('span.faint', 'Загрузишь его во вкладке «Файлы»')));
       if (f.kind === 'custom') rows.push(field('Команда', inp('cmd', './start.sh', { class: 'input mono' }), h('span.faint', 'Выполняется через bash в папке сервера')));
       rows.push(field('Порт', portInp, portNote));
-      const checks = [check('autostart', 'Запускать вместе с VPS'), f.kind === 'python' ? check('sample', 'Создать пример main.py') : null];
+      const checks = [check('autostart', 'Запускать вместе с VPS'), f.kind === 'python' ? check('sample', 'Создать пример main.py') : null,
+        k.db ? check('external', 'Доступ снаружи (порт откроется в ufw, вход только по паролю)') : null];
+      if (dbMissing(f.kind)) checks.push(h('p.bad-text', 'Не установлено на сервере: ' + meta.dbs[f.kind].hint));
       if (f.kind === 'paper') checks.unshift(h('label.check', h('input', { type: 'checkbox', checked: f.eula, onchange: (e) => { f.eula = e.target.checked; } }), h('span', 'Принимаю ', h('a', { href: 'https://aka.ms/MinecraftEULA', target: '_blank', rel: 'noopener' }, 'Minecraft EULA'))));
       body.replaceChildren(h('div.mc-grid', ...rows), h('div.mc-checks', ...checks.filter(Boolean)));
     }
@@ -154,12 +162,13 @@
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать', kind: 'primary', icon: 'check', onClick: async (close) => {
         if (!f.name.trim()) return W.toast('Нужно название', 'bad');
         const k = meta.kinds[f.kind];
-        const b = { kind: f.kind, name: f.name, version: f.version, ram: f.ram || 0, eula: f.eula, autostart: f.autostart, ports: f.port ? [{ port: +f.port, proto: 'tcp', name: 'Основной', open: true }] : [] };
+        if (dbMissing(f.kind)) return W.toast('Сначала установи: ' + meta.dbs[f.kind].hint, 'bad');
+        const b = { kind: f.kind, name: f.name, version: f.version, ram: f.ram || 0, eula: f.eula, autostart: f.autostart, ports: f.port ? [{ port: +f.port, proto: 'tcp', name: 'Основной', open: k.db ? f.external : true }] : [] };
         if (f.kind === 'python' || f.kind === 'node') { b.entry = f.entry; b.sample = f.sample; }
         if (f.kind === 'jar') b.jar = f.jar;
         if (f.kind === 'custom') b.cmd = f.cmd;
         if (k.mc && !f.version) return W.toast('Не выбрана версия', 'bad');
-        try { const r = await api.post('servers', b); close(); W.toast('Сервер создан' + (k.mc ? ' — скачиваю ядро' : ''), 'ok'); W.go('#/m/servers/' + r.server.id); }
+        try { const r = await api.post('servers', b); close(); W.toast(k.db ? 'База создана — запусти её' : 'Сервер создан' + (k.mc ? ' — скачиваю ядро' : ''), 'ok'); W.go('#/m/servers/' + r.server.id + (k.db ? '?tab=db' : '')); }
         catch (e) { W.toast(e.message, 'bad'); }
       } }] });
   }
@@ -174,7 +183,7 @@
     page.append(h('a.srv-back', { href: '#/m/servers' }, icon('left'), 'Все серверы'), head, stats, banner, segBox, body);
     const setTab = (t) => { tab = t; history.replaceState(null, '', '#/m/servers/' + id + (t !== 'console' ? '?tab=' + t : '')); paintSeg(); open(); };
     function tabs() {
-      const out = [['console', 'Консоль', 'terminal'], ['files', 'Файлы', 'folder']];
+      const out = [['console', 'Консоль', 'terminal'], ...(s.db ? [['db', s.kind === 'redis' ? 'Данные' : 'Базы', 'database']] : []), ['files', 'Файлы', 'folder']];
       if (s.mc) out.push(['plugins', 'Плагины', 'package']);
       if (s.kind === 'paper') out.push(['game', 'Игра', 'cube']);
       out.push(['settings', 'Настройки', 'settings']);
@@ -199,12 +208,12 @@
         s.ports[0] ? h('button.srv-addr.mono', { type: 'button', title: 'Скопировать адрес', onclick: () => W.copy(addr(s)) }, addr(s), icon('copy')) : null)), h('div.srv-btns', ...btns));
       const u = s.usage;
       const stat = (ic, label, val, sub) => h('div.srv-stat.glass', h('span.srv-stat-l', icon(ic), label), h('b', val), sub ? h('span.faint', sub) : null);
-      stats.replaceChildren(
+      stats.replaceChildren(...[
         stat('cpu', 'Процессор', u && u.cpu != null ? u.cpu + '%' : '—', u ? u.procs + ' ' + W.plural(u.procs, ['процесс', 'процесса', 'процессов']) : null),
         stat('memory', 'Память', u ? fmtMem(u.mem) : '—', s.cfg.ram ? 'лимит ' + s.cfg.ram + ' МБ' : 'без лимита'),
         stat('disk', 'Диск', s.disk != null ? W.bytes(s.disk) : '—', s.dir),
         s.mc ? stat('user', 'Игроки', s.players ? s.players.online + ' / ' + s.players.max : '—', s.players && s.players.sample.length ? s.players.sample.join(', ') : s.state === 'running' ? 'ждём ответа на пинг' : null) : null,
-        stat('clock', 'Аптайм', s.state === 'running' ? uptime(s.started) : '—', s.exit && s.state !== 'running' ? (s.exit.code === 0 ? 'завершён нормально' : 'код выхода ' + (s.exit.code ?? s.exit.signal)) : null));
+        stat('clock', 'Аптайм', s.state === 'running' ? uptime(s.started) : '—', s.exit && s.state !== 'running' ? (s.exit.code === 0 ? 'завершён нормально' : 'код выхода ' + (s.exit.code ?? s.exit.signal)) : null)].filter(Boolean));
       const bits = [];
       if (s.installing && !s.installing.error) bits.push(h('div.srv-banner', h('span.spin'), h('div.grow', h('b', s.installing.msg || 'Устанавливаю…'), h('div.srv-prog', h('i', { style: { width: (s.installing.pct || 0) + '%' } })))));
       if (s.installing && s.installing.error) bits.push(h('div.srv-banner.bad', icon('alert'), h('div.grow', h('b', 'Не удалось скачать ядро'), h('span', s.installing.error)), h('button.btn.sm', { type: 'button', onclick: async () => { await api.post('servers/' + s.id + '/install', {}); refresh(); } }, icon('refresh'), 'Ещё раз')));
@@ -225,6 +234,7 @@
       body.replaceChildren();
       const ctx = { s: () => s, refresh, body, on: (f) => cleanup.push(f) };
       if (tab === 'console') cons = consoleTab(ctx);
+      else if (tab === 'db') dbTab(ctx);
       else if (tab === 'files') filesTab(ctx, s.dir, q.get('path'));
       else if (tab === 'plugins') pluginsTab(ctx);
       else if (tab === 'game') gameTab(ctx);
@@ -485,6 +495,101 @@
   }
 
   /* ---------- настройки сервера ---------- */
+  /* ---------- базы данных ---------- */
+  function secretSheet(title, r, note) {
+    const row = (label, val) => h('div.srv-secret', h('span.faint', label), h('code.mono', val), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать', onclick: () => W.copy(val) }, icon('copy')));
+    W.sheet({ title, body: [h('p.srv-once', icon('alert'), h('span', note || 'Пароль показывается один раз — сохрани его (например, в «Паролях»).')),
+      r.user ? row('Пользователь', r.user) : null, r.password ? row('Пароль', r.password) : null, r.url ? row('Строка подключения', r.url) : null].filter(Boolean),
+    actions: [{ label: 'Готово', kind: 'primary' }] });
+  }
+  async function dbTab(ctx) {
+    const s = ctx.s(), box = h('div.srv-db');
+    ctx.body.append(box);
+    const call = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) W.toast(okMsg, 'ok'); await load(); return r; } catch (e) { W.toast(e.message, 'bad'); return null; } };
+    const nameInp = (ph) => h('input.input.mono', { placeholder: ph, maxlength: 48, spellcheck: 'false', autocapitalize: 'off', pattern: '[A-Za-z_][A-Za-z0-9_]*' });
+    function newDb() {
+      const db = nameInp('app'), user = nameInp('как у базы');
+      W.sheet({ title: 'Новая база', body: [h('label.field', h('span', 'Имя базы'), db), h('label.field', h('span', 'Владелец'), user, h('span.faint', 'Если такого пользователя нет — создам с новым паролем'))],
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать', kind: 'primary', icon: 'check', onClick: async (close) => {
+          const r = await call(() => api.post('servers/' + s.id + '/db/databases', { db: db.value.trim(), user: user.value.trim() || undefined }), 'База ' + db.value.trim() + ' создана');
+          if (!r) return;
+          close();
+          if (r.password) secretSheet('База ' + r.db + ' готова', r);
+        } }] });
+      setTimeout(() => db.focus(), 50);
+    }
+    function newUser(dbs) {
+      const user = nameInp('reader');
+      const picks = dbs.map((d) => ({ name: d.name, cb: h('input', { type: 'checkbox' }) }));
+      W.sheet({ title: 'Новый пользователь', body: [h('label.field', h('span', 'Имя'), user), picks.length ? h('div.mc-checks', h('span.faint', 'Доступ к базам'), ...picks.map((p) => h('label.check', p.cb, h('span.mono', p.name)))) : null].filter(Boolean),
+        actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать', kind: 'primary', icon: 'check', onClick: async (close) => {
+          const r = await call(() => api.post('servers/' + s.id + '/db/users', { user: user.value.trim(), dbs: picks.filter((p) => p.cb.checked).map((p) => p.name) }));
+          if (r) { close(); secretSheet('Пользователь ' + r.user, r); }
+        } }] });
+      setTimeout(() => user.focus(), 50);
+    }
+    async function resetPass(user) {
+      const redis = s.kind === 'redis';
+      if (!(await W.confirm(redis ? 'Сменить пароль Redis?' : 'Новый пароль для ' + user + '?', redis ? 'Старый пароль перестанет работать сразу — обнови его в приложениях.' : 'Старый пароль перестанет работать — обнови его в приложениях.', 'Сменить'))) return;
+      const r = await call(() => api.post('servers/' + s.id + '/db/password', { user }));
+      if (r) secretSheet('Новый пароль', r, redis ? 'Пароль сохранён в настройках сервера — его всегда видно здесь.' : null);
+    }
+    async function restore(db, b) {
+      if (!(await W.confirm('Восстановить ' + db + ' из ' + b.name + '?', 'Текущее содержимое базы будет заменено данными из копии.', 'Восстановить', true))) return;
+      await call(() => api.post('servers/' + s.id + '/db/restore', { db, file: b.name }), 'База ' + db + ' восстановлена');
+    }
+    function backupMenu(anchor, b, dbs) {
+      const db = (/^(.+)-\d{4}-\d\d-\d\d-/.exec(b.name) || [])[1];
+      const restorable = s.kind !== 'redis' && dbs.length;
+      W.menu(anchor, [
+        restorable ? { icon: 'refresh', label: 'Восстановить в ' + (dbs.some((d) => d.name === db) ? db : dbs[0].name), onClick: () => restore(dbs.some((d) => d.name === db) ? db : dbs[0].name, b) } : null,
+        { icon: 'download', label: 'Скачать', onClick: () => { location.href = '/api/files/raw?path=' + enc(s.dir + '/backups/' + b.name) + '&dl=1'; } },
+        { icon: 'trash', label: 'Удалить копию', danger: true, onClick: async () => { if (await W.confirm('Удалить копию ' + b.name + '?', 'Она уйдёт в корзину.', 'Удалить', true)) call(() => api.post('files/delete', { paths: [s.dir + '/backups/' + b.name] }), 'Копия в корзине'); } },
+      ].filter(Boolean));
+    }
+    async function load() {
+      let d;
+      try { d = await api.get('servers/' + s.id + '/db'); } catch (e) { box.replaceChildren(h('p.muted', e.message)); return; }
+      const cur = ctx.s();
+      const conn = [['Хост', d.external ? d.host : '127.0.0.1 (только с этого сервера)'], ['Порт', String(d.port)]];
+      if (s.kind === 'redis') conn.push(['Пароль', d.password, true], ['URL', d.url.replace(d.host, d.external ? d.host : '127.0.0.1'), true]);
+      const connCard = h('div.card.glass', h('div.card-head', h('div.card-title', icon('link'), 'Подключение'), h('div.spacer'), d.live ? h('span.faint.ellipsis.srv-ver', d.version) : null),
+        h('div.srv-conn', ...conn.map(([k, v, secret]) => h('div.srv-secret', h('span.faint', k), secret ? h('code.mono.srv-blur', { tabindex: 0, title: 'Наведи, чтобы увидеть' }, v) : h('code.mono', v), h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скопировать ' + k, onclick: () => W.copy(v) }, icon('copy'))))),
+        s.kind === 'redis' ? h('div.srv-row', h('span.faint.grow', 'Один общий пароль. Базы — номера 0–15.'), h('button.btn.sm', { type: 'button', onclick: () => resetPass() }, icon('refresh'), 'Сменить пароль'))
+          : h('p.faint', d.external ? 'Открыт наружу: вход только по паролю пользователя. Суперпользователь снаружи не входит.' : 'Доступ только с этого VPS. Открыть наружу — «Настройки» → «Порты» → «наружу».'));
+      const cards = [connCard];
+      if (!d.live) {
+        const run = cur && (cur.state === 'starting' || cur.state === 'running');
+        cards.push(h('div.card.glass.srv-db-off', icon('database'), h('div.grow', h('b', run ? 'База запускается…' : 'База остановлена'), h('span.faint', run ? 'Подожди пару секунд' : 'Запусти, чтобы видеть базы, пользователей и делать копии')),
+          run ? h('span.spin') : h('button.btn.primary', { type: 'button', onclick: async () => { await act(cur || s, 'start'); ctx.refresh(); setTimeout(load, 1500); } }, icon('play'), 'Запустить')));
+      } else if (s.kind === 'redis') {
+        cards.push(h('div.srv-stats', h('div.srv-stat.glass', h('span.srv-stat-l', icon('hash'), 'Ключей'), h('b', String(d.keys))), h('div.srv-stat.glass', h('span.srv-stat-l', icon('memory'), 'Данные в памяти'), h('b', W.bytes(d.memory))),
+          h('div.srv-stat.glass', h('span.srv-stat-l', icon('user'), 'Клиентов'), h('b', String(d.clients))), h('div.srv-stat.glass', h('span.srv-stat-l', icon('clock'), 'Сохранено на диск'), h('b', d.lastSave ? W.ago(d.lastSave) : '—'))),
+        h('div.srv-row', h('span.faint.grow', 'Снимок dump.rdb ляжет в backups/'), h('button.btn', { type: 'button', onclick: () => call(() => api.post('servers/' + s.id + '/db/backup', {}), 'Снимок сохранён') }, icon('download'), 'Сделать снимок')));
+      } else {
+        cards.push(h('div.card.glass', h('div.card-head', h('div.card-title', icon('database'), 'Базы'), h('div.spacer'), h('button.btn.sm.primary', { type: 'button', onclick: newDb }, icon('plus'), 'Новая база')),
+          d.databases.length ? h('div.srv-list', ...d.databases.map((x) => h('div.srv-frow', icon('database'), h('b.mono.grow.ellipsis', x.name), x.owner ? h('span.faint.hide-phone', x.owner) : null, h('span.faint', W.bytes(x.size)),
+            h('button.btn.sm', { type: 'button', title: 'Резервная копия', onclick: () => call(() => api.post('servers/' + s.id + '/db/backup', { db: x.name }), 'Копия ' + x.name + ' готова') }, icon('download'), h('span.hide-phone', 'Копия')),
+            h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Удалить базу ' + x.name, onclick: async () => { if (await W.confirm('Удалить базу ' + x.name + '?', 'Все таблицы и данные пропадут. Сделай копию, если сомневаешься.', 'Удалить', true)) call(() => api.del('servers/' + s.id + '/db/databases/' + enc(x.name)), 'База удалена'); } }, icon('trash')))))
+            : h('p.faint', 'Пока нет баз. Создай — и получишь пользователя с паролем и строку подключения.')));
+        cards.push(h('div.card.glass', h('div.card-head', h('div.card-title', icon('user'), 'Пользователи'), h('div.spacer'), h('button.btn.sm', { type: 'button', onclick: () => newUser(d.databases) }, icon('plus'), 'Пользователь')),
+          d.users.length ? h('div.srv-list', ...d.users.map((u) => h('div.srv-frow', icon('user'), h('b.mono.grow.ellipsis', u.name),
+            h('button.btn.sm', { type: 'button', onclick: () => resetPass(u.name) }, icon('refresh'), h('span.hide-phone', 'Новый пароль')),
+            h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Удалить пользователя ' + u.name, onclick: async () => { if (await W.confirm('Удалить пользователя ' + u.name + '?', 'Приложения с его паролем перестанут подключаться.', 'Удалить', true)) call(() => api.del('servers/' + s.id + '/db/users/' + enc(u.name)), 'Пользователь удалён'); } }, icon('trash')))))
+            : h('p.faint', 'Пользователи появятся вместе с базами.')));
+      }
+      cards.push(h('div.card.glass', h('div.card-head', h('div.card-title', icon('clock'), 'Резервные копии'), h('div.spacer'), h('span.faint.mono', d.backupsDir)),
+        d.backups.length ? h('div.srv-list', ...d.backups.map((b) => h('div.srv-frow', icon('file'), h('span.mono.grow.ellipsis', b.name), h('span.faint', W.bytes(b.size)), h('span.faint.hide-phone', W.ago(b.mtime)),
+          h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с копией', onclick: (e) => backupMenu(e.currentTarget, b, d.databases || []) }, icon('more')))))
+          : h('p.faint', 'Копий ещё нет. ' + (s.kind === 'redis' ? 'Сделай снимок кнопкой выше.' : 'Кнопка «Копия» у базы сохранит её сюда.'))));
+      box.replaceChildren(...cards);
+    }
+    await load();
+    // пока база запускается — обновляем сами
+    const t = setInterval(() => { const c = ctx.s(); if (!document.hidden && c && c.state === 'starting' || box.querySelector('.srv-db-off .spin')) load(); }, 2000);
+    ctx.on(() => clearInterval(t));
+  }
+
   async function settingsTab(ctx) {
     const s = ctx.s();
     let meta; try { meta = await api.get('servers/meta'); } catch (e) { ctx.body.append(h('p.muted', e.message)); return; }
@@ -500,12 +605,12 @@
       rows.push(field('Java', h('select.input', { onchange: (e) => { f.java = e.target.value; } }, h('option', { value: 'auto' }, 'Автоматически' + (s.cfg.javaMin ? ' (нужна ' + s.cfg.javaMin + '+)' : '')), ...meta.java.map((j) => h('option', { value: String(j.version), selected: String(j.version) === String(f.java) }, 'Java ' + j.version + ' — ' + j.name))), s.javaPath ? 'Сейчас: ' + s.javaPath : null));
       rows.push(field('Флаги JVM', inp('jvm', '-XX:+UseZGC', '.mono')));
     }
-    if (s.kind === 'node') rows.push(field('Память, МБ', h('input.input', { type: 'number', value: f.ram || '', placeholder: 'без ограничения', oninput: (e) => { f.ram = +e.target.value || 0; } })));
+    if (s.kind === 'node' || k.db) rows.push(field('Память, МБ', h('input.input', { type: 'number', value: f.ram || '', placeholder: 'без ограничения', oninput: (e) => { f.ram = +e.target.value || 0; } }), k.db ? (s.kind === 'redis' ? 'maxmemory' : 'Ориентир для кэша базы') : null));
     if (s.kind === 'jar') rows.push(field('jar-файл', inp('jar', 'app.jar', '.mono'), 'Путь внутри папки сервера'));
     if (s.kind === 'python' || s.kind === 'node') rows.push(field('Файл запуска', inp('entry', s.kind === 'node' ? 'index.js' : 'main.py', '.mono')));
     if (s.kind === 'custom') rows.push(field('Команда', inp('cmd', './start.sh', '.mono'), 'bash -c в папке сервера; переменные PORT, PORT_1… уже заданы'));
-    if (s.kind !== 'custom') rows.push(field('Аргументы', inp('args', '', '.mono')));
-    if (!k.stop) rows.push(field('Команда остановки', inp('stopCmd', 'пусто — Ctrl+C', '.mono'), 'Что написать в консоль, чтобы программа завершилась сама'));
+    if (s.kind !== 'custom' && !k.db) rows.push(field('Аргументы', inp('args', '', '.mono')));
+    if (!k.stop && !k.db) rows.push(field('Команда остановки', inp('stopCmd', 'пусто — Ctrl+C', '.mono'), 'Что написать в консоль, чтобы программа завершилась сама'));
     const envTa = h('textarea.input.mono.srv-env', { rows: 4, placeholder: 'TOKEN=...\nDEBUG=1', spellcheck: 'false', oninput: (e) => { f.env = e.target.value; } });
     envTa.value = f.env;
 
@@ -534,9 +639,9 @@
     };
     const cards = [
       h('div.card.glass', h('div.card-head', h('div.card-title', icon('settings'), 'Запуск')), h('div.mc-grid', ...rows),
-        h('label.field', h('span', 'Переменные окружения'), envTa, h('span.faint', 'По строке ИМЯ=значение. PORT — основной порт, PORT_0, PORT_1… — все порты'))),
+        k.db ? null : h('label.field', h('span', 'Переменные окружения'), envTa, h('span.faint', 'По строке ИМЯ=значение. PORT — основной порт, PORT_0, PORT_1… — все порты'))),
       h('div.card.glass', h('div.card-head', h('div.card-title', icon('link'), 'Порты'), h('div.spacer'), fwPill(meta.firewall)), portsBox,
-        h('p.faint', 'Отмеченные «наружу» Workspace откроет в ufw сам. Игрокам и клиентам — адрес ' + host() + ':порт.')),
+        h('p.faint', k.db ? 'База слушает только этот сервер (127.0.0.1), пока не отмечено «наружу». Снаружи вход только по паролю.' : 'Отмеченные «наружу» Workspace откроет в ufw сам. Игрокам и клиентам — адрес ' + host() + ':порт.')),
       h('div.card.glass', h('div.card-head', h('div.card-title', icon('zap'), 'Поведение')), h('div.mc-checks', check('autostart', 'Запускать вместе с VPS (после перезагрузки)'), check('restart', 'Перезапускать, если упал (сдаётся после 5 падений за 10 минут)'))),
       h('div.srv-row', h('div.spacer'), h('button.btn.primary', { type: 'button', onclick: save }, icon('check'), 'Сохранить настройки')),
     ];

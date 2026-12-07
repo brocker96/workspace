@@ -14,6 +14,7 @@ import { fail } from './http.js';
 import { config } from './config.js';
 import * as R from './runner.js';
 import * as F from './files.js';
+import * as DB from './databases.js';
 
 export const KINDS = {
   paper: { title: 'Minecraft · Paper', java: true, mc: true, stop: 'stop', jar: 'server.jar', port: 25565 },
@@ -22,6 +23,7 @@ export const KINDS = {
   python: { title: 'Python', port: 30000 },
   node: { title: 'Node.js', port: 30000 },
   custom: { title: 'Своя команда', port: 30000 },
+  ...DB.DB_KINDS,
 };
 const PAPER_API = (process.env.WS_PAPER_API || 'https://fill.papermc.io').replace(/\/$/, '');
 const UA = 'Workspace/' + config.version + ' (self-hosted server panel)';
@@ -270,6 +272,7 @@ export function splitArgs(s) {
 }
 async function argvOf(s, dir) {
   const c = s.cfg, k = KINDS[s.kind], ram = Math.max(0, +c.ram || 0);
+  if (k.db) return DB.argv(s, dir);
   const args = splitArgs(c.args);
   if (k.java) {
     const jar = s.kind === 'jar' ? String(c.jar || '') : k.jar;
@@ -306,10 +309,11 @@ async function spawnServer(s) {
     if (s.ports[0]) await setProperties(s.id, { 'server-port': s.ports[0].port, 'query.port': s.ports[0].port }, true);
   }
   if (s.kind === 'velocity') await velocityBind(s);
+  if (KINDS[s.kind].db) await DB.prepare(s, dir);
   const argv = await argvOf(s, dir);
   const x = S(s.id);
   x.stopping = false; x.note = ''; x.cpu = null;
-  await R.run({ id: jobId(s.id), argv, cwd: dir, env: envOf(s), pty: false, meta: { kind: 'server', sid: s.id, name: s.name, stop: KINDS[s.kind].stop || null } });
+  await R.run({ id: jobId(s.id), argv, cwd: dir, env: envOf(s), pty: false, meta: { kind: 'server', sid: s.id, name: s.name, stop: KINDS[s.kind].stop || null, sig: KINDS[s.kind].sig || null } });
   x.started = Date.now();
   // Velocity при первом запуске сам создаёт velocity.toml с портом 25577 — подставим наш и перезапустим
   if (s.kind === 'velocity') watchVelocity(s.id);
@@ -343,7 +347,7 @@ export async function stop(id, { restart = false } = {}) {
   if (!running(s.id)) return { ok: true };
   x.stopping = true;
   const cmd = KINDS[s.kind].stop || s.cfg.stopCmd;
-  if (cmd) await R.input(jobId(s.id), cmd + '\n'); else await R.kill(jobId(s.id), 'INT');
+  if (cmd) await R.input(jobId(s.id), cmd + '\n'); else await R.kill(jobId(s.id), KINDS[s.kind].sig || 'INT');
   clearTimeout(x.stopT);
   // не остановился сам — TERM, раннер через 15 с добьёт KILL
   x.stopT = setTimeout(() => { if (running(s.id)) R.kill(jobId(s.id), 'TERM').catch(() => {}); }, STOP_WAIT);
@@ -506,7 +510,7 @@ function stateOf(s) {
   return { state, started: run ? j.started : null, exit: !run && j ? { code: j.code, signal: j.signal, ended: j.ended } : null, note: x.note || '', installing: x.installing };
 }
 async function view(s, fresh) {
-  return { ...s, ...stateOf(s), usage: usage(s.id), players: await players(s, fresh).catch(() => null), title: KINDS[s.kind].title, mc: !!KINDS[s.kind].mc };
+  return { ...s, ...stateOf(s), usage: usage(s.id), players: await players(s, fresh).catch(() => null), title: KINDS[s.kind].title, mc: !!KINDS[s.kind].mc, db: !!KINDS[s.kind].db };
 }
 export async function list() {
   await R.list().catch(() => {});
@@ -562,9 +566,9 @@ export async function create(b) {
   if (dir === '/') fail(400, 'Нельзя использовать корень хранилища');
   if (all().some((s) => s.dir === dir)) fail(409, 'Эта папка уже у другого сервера');
   let ports = b.ports;
-  if (!Array.isArray(ports) || !ports.length) { const p = suggestPort(kind); ports = p ? [{ port: p, proto: 'tcp', name: 'Основной', open: true }] : []; }
+  if (!Array.isArray(ports) || !ports.length) { const p = suggestPort(kind); ports = p ? [{ port: p, proto: 'tcp', name: 'Основной', open: !KINDS[kind].db }] : []; }
   ports = cleanPorts(ports, null);
-  const cfg = cleanCfg(kind, b);
+  const cfg = { ...cleanCfg(kind, b), ...DB.newConfig(kind) };
   if (KINDS[kind].mc && !cfg.ram) cfg.ram = kind === 'velocity' ? 512 : 2048;
   const absd = path.join(F.ROOT, ...F.parts(dir));
   await fsp.mkdir(absd, { recursive: true });
@@ -644,3 +648,27 @@ export async function togglePlugin(id, name) {
   await fsp.rename(path.join(d, name), path.join(d, to));
   return { name: to };
 }
+
+/* ---------- базы данных ---------- */
+/** вызов управления базой: fn(s с флагом running, абсолютная папка, адрес для строк подключения) */
+export async function dbCall(id, host, fn) {
+  const s = must(id);
+  if (!KINDS[s.kind].db) fail(400, 'Это не база данных');
+  await R.list().catch(() => {});
+  return fn({ ...s, running: running(s.id) }, await absDir(s), host);
+}
+const needRun = (s) => { if (!s.running) fail(409, 'Сначала запусти сервер базы', 'not-running'); };
+export const dbInfo = (id, host) => dbCall(id, host, (s, dir) => DB.info(s, dir, host).then((r) => ({ ...r, available: DB.available()[s.kind] })));
+export const dbCreate = (id, host, b) => dbCall(id, host, (s, dir) => { needRun(s); return DB.createDb(s, dir, host, b); });
+export const dbDrop = (id, host, name) => dbCall(id, host, (s, dir) => { needRun(s); return DB.dropDb(s, dir, name); });
+export const dbUser = (id, host, b) => dbCall(id, host, (s, dir) => { needRun(s); return DB.createUser(s, dir, host, b); });
+export const dbDropUser = (id, host, name) => dbCall(id, host, (s, dir) => { needRun(s); return DB.dropUser(s, dir, name); });
+export const dbBackup = (id, host, name) => dbCall(id, host, (s, dir) => { needRun(s); return DB.backup(s, dir, name); });
+export const dbRestore = (id, host, name, file) => dbCall(id, host, (s, dir) => { needRun(s); return DB.restore(s, dir, name, file); });
+export const dbPassword = (id, host, name) => dbCall(id, host, async (s, dir) => {
+  if (s.kind !== 'redis') needRun(s);
+  const r = await DB.resetPassword(s, dir, host, name);
+  if (r.redis) { update(s.id, { cfg: { ...get(s.id).cfg, password: r.password } }, true); logEvent('db-password', { detail: s.name + ' (Redis)' }); } // redis.conf перепишется при следующем запуске
+  return r;
+});
+export const dbAvailable = () => DB.available();

@@ -131,7 +131,7 @@ const bye = () => {
   for (const j of jobs.values()) {
     if (!j.running) continue;
     if (j.meta && j.meta.stop) { try { j.p.stdin.write(j.meta.stop + '\n'); } catch { kill(j, 'TERM'); } }
-    else kill(j, 'TERM');
+    else kill(j, j.meta && j.meta.sig === 'INT' ? 'INT' : 'TERM');
   }
   const t0 = Date.now();
   const wait = setInterval(() => {

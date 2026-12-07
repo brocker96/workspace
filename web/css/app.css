@@ -1388,3 +1388,29 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
   .srv-stat .faint { display: none; }
   .srv-page .mc-grid { grid-template-columns: 1fr; }
 }
+
+/* «Серверы»: базы данных */
+.srv-kind.off { opacity: .55; }
+.srv-db { display: grid; gap: 14px; }
+.srv-db .srv-list { display: grid; gap: 2px; }
+.srv-db .srv-frow { cursor: default; }
+.srv-db .srv-frow > .faint { min-width: 60px; }
+.srv-conn { display: grid; gap: 6px; margin-bottom: 8px; }
+.srv-secret { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 36px; padding: 0 4px 0 10px; border-radius: 10px; background: rgba(3, 6, 16, .35); }
+.srv-secret code { overflow-wrap: anywhere; font-size: 13px; }
+.srv-blur { filter: blur(5px); transition: filter .15s; cursor: pointer; outline: none; }
+.srv-blur:hover, .srv-blur:focus { filter: none; }
+.srv-once { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(251, 191, 36, .1); color: #fcd34d; margin: 0 0 12px; }
+.srv-once .ic { flex: none; width: 18px; height: 18px; }
+.sheet .srv-secret { margin-bottom: 8px; }
+.srv-db-off { display: flex; align-items: center; gap: 14px; }
+.srv-db-off > .ic { width: 28px; height: 28px; color: var(--sky); flex: none; }
+.srv-db-off .grow { display: grid; gap: 2px; }
+@media (max-width: 640px) {
+  .srv-secret { grid-template-columns: minmax(0, 1fr) auto; padding: 6px 4px 6px 10px; }
+  .srv-secret > .faint { grid-column: 1 / -1; font-size: 12px; }
+  .srv-db .srv-frow > .faint { min-width: 0; }
+}
+.srv-db .card { min-width: 0; }
+.srv-db .card-head { min-width: 0; }
+.srv-ver { min-width: 0; max-width: 50%; }

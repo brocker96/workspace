@@ -11,6 +11,7 @@
 #   --firewall      включить ufw (откроются только SSH, 80 и 443)
 #   --no-caddy      не ставить Caddy (если HTTPS делаешь сам)
 #   --no-dev        без инструментов для кода: JDK 25, Maven, Python venv, языковой сервер Java (~450 МБ)
+#   --no-db         без PostgreSQL, MariaDB и Redis для «Серверов» (~250 МБ)
 set -Eeuo pipefail
 
 APP_DIR=/opt/workspace
@@ -24,6 +25,7 @@ DOMAIN=""
 FIREWALL=0
 CADDY=1
 DEV=1
+DBS=1
 RUN_HOME=/var/lib/workspace-runner
 TOOLS=/opt/workspace-tools
 while [ $# -gt 0 ]; do
@@ -33,7 +35,8 @@ while [ $# -gt 0 ]; do
     --firewall) FIREWALL=1; shift ;;
     --no-caddy) CADDY=0; shift ;;
     --no-dev) DEV=0; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --no-db) DBS=0; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "Неизвестный флаг: $1" >&2; exit 1 ;;
   esac
 done
@@ -128,6 +131,23 @@ if [ $DEV = 1 ]; then
 else
   apt-get install -y -qq acl >/dev/null
   ok "${c_dim}--no-dev: без JDK/Maven/jdtls (запускать можно то, что уже стоит на сервере)${c_0}"
+fi
+# базы данных для «Серверов»: только программы, без системных служб — экземпляры запускает Workspace
+if [ $DBS = 1 ]; then
+  fresh=""
+  for svc in postgresql redis-server; do systemctl cat "$svc.service" >/dev/null 2>&1 || fresh="$fresh $svc"; done
+  # не создавать системный кластер PostgreSQL main (если PostgreSQL ещё не стоял)
+  if [ ! -d /etc/postgresql ] && [ ! -f /etc/postgresql-common/createcluster.conf ]; then
+    install -d -m 0755 /etc/postgresql-common
+    printf '# Workspace: свои экземпляры PostgreSQL создаёт Workspace\ncreate_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf
+  fi
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Options::=--force-confold postgresql mariadb-server-core mariadb-client redis-server >/dev/null
+  # только что поставленные системные службы не нужны: заняли бы порты 5432 и 6379
+  for svc in $fresh; do systemctl disable --now "$svc" >/dev/null 2>&1 || true; done
+  PGV=$(ls /usr/lib/postgresql 2>/dev/null | sort -n | tail -1)
+  ok "PostgreSQL ${PGV:-?}, MariaDB $(mariadbd --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1), Redis $(redis-server --version | grep -oE 'v=[0-9.]+' | cut -d= -f2)"
+else
+  ok "${c_dim}--no-db: без PostgreSQL/MariaDB/Redis (типы баз в мастере подскажут, что поставить)${c_0}"
 fi
 # отдельный пользователь: свои программы не видят базу, пароли и настройки Workspace
 id wsrun >/dev/null 2>&1 || useradd --system --home "$RUN_HOME" --shell /usr/sbin/nologin wsrun

@@ -12,7 +12,7 @@ const act = (fn, kind) => async (ctx) => { const r = await fn(id(ctx)); logEvent
 
 export function registerServers(r) {
   r.get('/api/servers', async () => ({ servers: await V.list(), firewall: V.firewall(), ram: os.totalmem(), cores: os.cpus().length }));
-  r.get('/api/servers/meta', () => ({ kinds: V.KINDS, java: V.javaList(), ram: os.totalmem(), firewall: V.firewall() }));
+  r.get('/api/servers/meta', () => ({ kinds: V.KINDS, java: V.javaList(), ram: os.totalmem(), firewall: V.firewall(), dbs: V.dbAvailable() }));
   r.get('/api/servers/versions', async (ctx) => ({ versions: await V.versions(ctx.query.get('kind')) }));
   r.get('/api/servers/port', (ctx) => {
     const q = ctx.query;
@@ -36,6 +36,16 @@ export function registerServers(r) {
   r.get('/api/servers/:id/plugins', (ctx) => V.plugins(id(ctx)));
   r.post('/api/servers/:id/plugins', (ctx) => V.addPlugin(id(ctx), ctx.body.from));
   r.post('/api/servers/:id/plugins/toggle', (ctx) => V.togglePlugin(id(ctx), ctx.body.name));
+  // базы данных; host — адрес, по которому браузер открыл Workspace: подставляется в строки подключения
+  const host = (ctx) => String(ctx.req.headers.host || 'localhost').replace(/:\d+$/, '').replace(/[^\w.:[\]-]/g, '');
+  r.get('/api/servers/:id/db', (ctx) => V.dbInfo(id(ctx), host(ctx)));
+  r.post('/api/servers/:id/db/databases', (ctx) => V.dbCreate(id(ctx), host(ctx), ctx.body));
+  r.del('/api/servers/:id/db/databases/:name', (ctx) => V.dbDrop(id(ctx), host(ctx), ctx.params.name));
+  r.post('/api/servers/:id/db/users', (ctx) => V.dbUser(id(ctx), host(ctx), ctx.body));
+  r.del('/api/servers/:id/db/users/:name', (ctx) => V.dbDropUser(id(ctx), host(ctx), ctx.params.name));
+  r.post('/api/servers/:id/db/password', (ctx) => V.dbPassword(id(ctx), host(ctx), ctx.body.user));
+  r.post('/api/servers/:id/db/backup', (ctx) => V.dbBackup(id(ctx), host(ctx), ctx.body.db));
+  r.post('/api/servers/:id/db/restore', (ctx) => V.dbRestore(id(ctx), host(ctx), ctx.body.db, ctx.body.file));
 }
 
 /** WebSocket /api/servers/console?id=<сервер>[&deps=1] — вывод и ввод консоли */
