@@ -5,8 +5,9 @@
 #   node.sh config — новый конфиг Xray (stdin), перезапуск только если он поменялся или Xray лежит
 #   node.sh save   — записать конфиг без перезапуска (после adu/rmu, чтобы он пережил перезагрузку)
 #   node.sh adu (JSON на stdin) | rmu EMAIL — добавить/убрать ключ на лету
+#   node.sh tlscheck ХОСТ… — проверить сайты для маскировки: TLS 1.3, h2, сертификат, время (с этого сервера)
 set -Eeuo pipefail
-VERSION=1
+VERSION=2
 NODE_DIR=${NODE_DIR:-/etc/workspace-node}
 XRAY_BIN=${XRAY_BIN:-/usr/local/bin/xray}
 NODE_MODE=${NODE_MODE:-systemd}          # systemd | child (child — только для тестов Workspace)
@@ -124,6 +125,19 @@ UNITFILE
   rmu)
     [[ "${2:-}" =~ ^d[0-9]+$ ]] || die "email"
     "$XRAY_BIN" api rmu "$API" -tag=vless "$2" >/dev/null 2>&1 || true; echo OK ;;
+  tlscheck)
+    shift
+    for d in "$@"; do
+      [[ "$d" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || continue
+      host=${d%%:*}; port=443; [[ "$d" == *:* ]] && port=${d##*:}
+      t0=$(date +%s%N)
+      out=$(timeout 6 openssl s_client -connect "$host:$port" -servername "$host" -tls1_3 -alpn h2,http/1.1 </dev/null 2>/dev/null || true)
+      t1=$(date +%s%N)
+      proto=$(printf '%s\n' "$out" | sed -n 's/^New, \(TLSv[0-9.]*\),.*/\1/p' | head -n 1)
+      alpn=$(printf '%s\n' "$out" | sed -n 's/^ALPN protocol: *//p' | head -n 1)
+      verify=$(printf '%s\n' "$out" | sed -n 's/^ *Verify return code: \([0-9]*\).*/\1/p' | tail -n 1)
+      echo "$d ${proto:-none} ${alpn:-none} ${verify:-x} $(( (t1 - t0) / 1000000 ))"
+    done ;;
   stats)
     # трафик по ключам (со сбросом), нагрузка, память, служба
     "$XRAY_BIN" api statsquery "$API" -pattern 'user>>>' -reset 2>/dev/null || echo '{}'

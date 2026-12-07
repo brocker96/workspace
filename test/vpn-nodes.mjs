@@ -133,6 +133,14 @@ try {
   ok((await linksOf(b.sub)).length === 0, 'узел выключен — его нет в подписках');
   await api('PUT', 'vpn/nodes/' + n1.id, { enabled: true });
 
+  // 6c: правила доходят до узла, подбор маскировки — с самого узла (openssl на нём)
+  await waitNode(n1.id);
+  await api('PUT', 'vpn/rules', { ads: true });
+  ok(/geosite:category-ads-all/.test(fs.readFileSync(path.join(NODE_DIR, 'xray.json'), 'utf8')), 'правила применились и на узле');
+  await api('PUT', 'vpn/rules', { ads: false });
+  const sc = await api('POST', 'vpn/sni-check', { node: n1.id, hosts: ['127.0.0.1:' + P.dest, '127.0.0.1:1'] });
+  ok(sc.results && sc.results[0].good && sc.results[0].tls13 && sc.results[0].h2 && sc.results[1].ok === false, 'подбор маскировки с узла: TLS 1.3 и h2 видно, мёртвый — внизу');
+
   // удалить с очисткой
   const del = await api('DELETE', 'vpn/nodes/' + n1.id + '?wipe=1');
   ok(del.ok && !fs.existsSync(NODE_DIR), 'узел удалён, Xray с сервера убран');

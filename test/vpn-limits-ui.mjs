@@ -106,6 +106,20 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
 
+  // 6c: правила и подбор маскировки в настройках
+  await page.locator('.vpn-status').getByRole('button', { name: 'Настройки' }).click();
+  await page.locator('.sheet .vpn-rule', { hasText: 'рекламу' }).locator('input').check();
+  await page.locator('.sheet summary', { hasText: 'Подобрать маскировку' }).click();
+  await page.locator('.sheet .vpn-sni').locator('..').locator('input.input').fill('127.0.0.1:1 127.0.0.1:' + PORT);
+  await page.locator('.sheet').getByRole('button', { name: 'Подобрать' }).click();
+  await page.locator('.sheet .vpn-sni-row').nth(1).waitFor({ timeout: 15000 });
+  ok(await page.locator('.sheet .vpn-sni-row:disabled').count() >= 1, 'подбор маскировки: строки с результатом, недоступные — серые');
+  await shot('l7-rules');
+  await page.locator('.sheet').getByRole('button', { name: 'Сохранить' }).click();
+  await page.waitForFunction(() => !document.querySelector('.sheet'));
+  ok((await own.api('GET', 'vpn')).rules.ads === true, 'правило «реклама» сохранено из настроек');
+  await own.api('PUT', 'vpn/rules', { ads: false });
+
   // гость с VPN
   await page.goto(BASE + '/#/settings/guests');
   await page.getByRole('button', { name: 'Пригласить' }).click();

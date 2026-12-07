@@ -28,6 +28,26 @@
     tFmt: s.range === '30d' ? (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : undefined,
     lines: [{ values: s.down, color: '#3b82f6', label: '↓ скачано' }, { values: s.up, color: '#34d399', label: '↑ отдано', fill: false, width: 1.4 }] });
   const rangeSeg = (cur, onPick) => { const seg = h('div.seg.vpn-range', RANGES.map(([r, t]) => h('button' + (r === cur ? '.on' : ''), { type: 'button', dataset: { r }, onclick: () => { seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === r)); onPick(r); } }, t))); return seg; };
+  /** подбор маскировки: проверка сайтов с сервера (node — с узла); клик по строке — вписать в поле */
+  function sniPicker(input, node = 0) {
+    const box = h('div.vpn-sni');
+    const own = h('input.input.mono', { placeholder: 'свои сайты через пробел (необязательно)', spellcheck: 'false', autocapitalize: 'off' });
+    const go = h('button.btn.sm', { type: 'button', onclick: async () => {
+      go.disabled = true; box.replaceChildren(h('p.muted.small', 'Проверяю сайты ' + (node ? 'с узла' : 'с сервера') + '… до 30 секунд'));
+      try {
+        const hosts = own.value.trim() ? own.value.trim().split(/[\s,]+/) : undefined;
+        const r = await api.post('vpn/sni-check', { node, hosts });
+        box.replaceChildren(...r.results.map((x) => h('button.vpn-sni-row' + (x.good ? '.good' : ''), { type: 'button', disabled: !x.ok, onclick: (e) => { input.value = x.host; box.querySelectorAll('.on').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); } },
+          h('b.mono', x.host),
+          x.ok ? h('span', [x.tls13 ? 'TLS 1.3' : 'без TLS 1.3', x.h2 ? 'h2' : 'без h2', x.cert ? 'сертификат ✓' : 'сертификат ✗'].join(' · ')) : h('span', x.error || 'не ответил'),
+          h('i', x.ok ? x.ms + ' мс' : '—'))));
+      } catch (e) { box.replaceChildren(h('p.muted.small', e.message)); }
+      go.disabled = false;
+    } }, icon('zap'), 'Подобрать');
+    return h('details.vpn-more', h('summary', 'Подобрать маскировку'),
+      h('p.muted.small', 'Проверю популярные сайты: годятся с TLS 1.3 и h2, лучше с настоящим сертификатом и поменьше задержкой — сверху лучшие. Нажми строку, чтобы выбрать.'),
+      h('div.vpn-lim-row', own, go), box);
+  }
   const seenText = (d) => (d.online ? 'в сети' : d.seen ? 'был ' + W.ago(d.seen) : d.fetched ? 'ключ получен ' + W.ago(d.fetched) : 'ещё не подключался');
 
   W.modViews.vpn = function () {
@@ -226,6 +246,7 @@
         h('label.field', h('span', 'Название'), name),
         h('label.field', h('span', 'Порт VPN'), port, h('span.faint', 'ufw на сервере откроет его сам.')),
         h('label.field', h('span', 'Маскировка (SNI)'), sni),
+        n.state === 'ready' ? sniPicker(sni, n.id) : null,
         h('p.muted.small', n.host + ' · SSH ' + n.user + '@' + n.host + ':' + n.sshPort + (n.hostkey ? ' · ключ ' + n.hostkey.slice(0, 22) + '…' : ''))],
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
         if (await act(() => api.put('vpn/nodes/' + n.id, { name: name.value, port: +port.value, sni: sni.value }), 'Сохранено')) close();
@@ -369,15 +390,25 @@
       const target = h('input.input.mono', { value: st.target, placeholder: 'как у маскировки: ' + st.sni + ':443', spellcheck: 'false', autocapitalize: 'off' });
       const chips = h('div.row.wrap', ['www.microsoft.com', 'www.apple.com', 'dl.google.com', 'www.samsung.com', 'www.nvidia.com'].map((s) => h('button.btn.sm.ghost', { type: 'button', onclick: () => { sni.value = s; } }, s)));
       const mname = h('input.input', { value: st.name, maxlength: 40 });
+      const R = st.rules || {};
+      const rule = (k, t, hint) => { const el = h('input', { type: 'checkbox', checked: !!R[k], dataset: { k } }); return h('label.check.vpn-rule', el, h('span', h('b', t), h('span.faint', hint))); };
+      const rules = h('div.vpn-rules',
+        rule('ads', 'Блокировать рекламу и трекеры', 'Список geosite:category-ads-all — для всех устройств, на всех серверах'),
+        rule('torrents', 'Блокировать торренты', 'Чтобы на IP сервера не пришли жалобы'),
+        rule('ipv4', 'Наружу только по IPv4', 'Если сайты открываются через раз — у сервера бывает сломан IPv6'),
+        rule('ruDirect', 'Российские сайты — мимо VPN', 'В конфиге Xray для Linux. В Hiddify это делает его настройка региона: выбери «Россия»'));
       W.sheet({ title: 'Настройки VPN', body: [
         h('label.field', h('span', 'Название этого сервера'), mname, h('span.faint', 'Видно в Hiddify, когда серверов несколько.')),
         h('label.field', h('span', 'Порт'), port, h('span.faint', 'Отдельный порт TCP — ufw откроет его сам. Порт 443 занят сайтом Workspace.')),
         h('label.field', h('span', 'Маскировка (SNI)'), sni, chips, h('span.faint', 'Сайт, под который маскируется VPN: снаружи соединение выглядит как HTTPS к нему. Нужен сайт с TLS 1.3, доступный из твоей страны.')),
+        sniPicker(sni),
+        h('h4.g-h', 'Правила'), rules,
         h('label.field', h('span', 'Адрес для устройств'), host, h('span.faint', st.cloudflare ? 'Домен за Cloudflare, поэтому по умолчанию — IP сервера: VPN через оранжевое облако не ходит.' : 'Домен или IP этого сервера. Если домен за Cloudflare (оранжевое облако) — впиши IP.')),
         h('details.vpn-more', h('summary', 'Дополнительно'), h('label.field', h('span', 'Куда отвечать чужим (target)'), target)),
         h('p.muted.small', 'Устройства подхватят изменения сами при обновлении подписки (Hiddify — раз в 12 часов или кнопкой ↻).')],
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
-        if (await act(() => api.put('vpn', { name: mname.value, port: +port.value, sni: sni.value, host: host.value, target: target.value }), 'Сохранено, Xray перезапущен')) close();
+        const rb = Object.fromEntries([...rules.querySelectorAll('input')].map((x) => [x.dataset.k, x.checked]));
+        if (await act(async () => { await api.put('vpn/rules', rb); return api.put('vpn', { name: mname.value, port: +port.value, sni: sni.value, host: host.value, target: target.value }); }, 'Сохранено')) close();
       } }] });
     }
 

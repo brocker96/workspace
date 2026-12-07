@@ -225,6 +225,26 @@ export async function remove(id, wipe, meta = {}) {
   logEvent('vpn-node-delete', { ...meta, detail: n.name + (wipe ? ', Xray удалён с сервера' : '') });
 }
 
+/** правила поменялись — новый конфиг на все живые узлы */
+export async function pushAll() {
+  await Promise.allSettled(live().map((n) => serial(n.id, () => push(get(n.id))).catch((e) => db.prepare('UPDATE vpn_nodes SET error = ? WHERE id = ?').run('Не применились правила: ' + e.message, n.id))));
+}
+/** подбор маскировки — проверка с самого узла (openssl на нём): ответ строками «хост протокол alpn код_проверки мс» */
+export async function sniCheck(id, hosts) {
+  const n = get(id);
+  if (n.state !== 'ready') fail(409, 'Узел ещё не готов');
+  const list = V.cleanHosts(hosts);
+  const out = await serial(n.id, () => agent(n, 'tlscheck ' + list.join(' '), null, 120000));
+  const res = [];
+  for (const line of out.split('\n')) {
+    const [host, proto, alpn, verify, ms] = line.trim().split(/\s+/);
+    if (!host || !list.includes(host)) continue;
+    const ok = proto !== 'none';
+    res.push(ok ? { host, ok, ms: +ms, tls13: proto === 'TLSv1.3', h2: alpn === 'h2', cert: verify === '0' } : { host, ok, error: 'не ответил по TLS 1.3' });
+  }
+  return V.rankSni(res);
+}
+
 /* ---------- ключи устройств на лету ---------- */
 const live = () => all().filter((n) => n.state === 'ready' && n.enabled);
 /** не вышло на лету — полный конфиг (перезапуск Xray на узле); и это не вышло — узел в ошибку до следующей синхронизации */

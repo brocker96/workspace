@@ -40,6 +40,12 @@ export function registerVpn(r) {
   r.post('/api/vpn/devices/:id/rotate', async (ctx) => { mine(ctx); return withLinks(ctx, await V.rotateDevice(ctx.params.id, meta(ctx))); });
   r.del('/api/vpn/devices/:id', async (ctx) => { mine(ctx); await V.removeDevice(ctx.params.id, meta(ctx)); return { ok: true }; });
 
+  r.put('/api/vpn/rules', async (ctx) => { ownerOnly(ctx); return { rules: await V.setRules(ctx.body, meta(ctx)) }; });
+  r.post('/api/vpn/sni-check', async (ctx) => {
+    ownerOnly(ctx);
+    const node = +ctx.body.node || 0;
+    return { results: node ? await N.sniCheck(node, ctx.body.hosts) : await V.sniCheck(ctx.body.hosts) };
+  });
   // узлы: свои серверы как дополнительные точки выхода
   r.post('/api/vpn/nodes', async (ctx) => { ownerOnly(ctx); return { node: N.view(await N.add(ctx.body, meta(ctx))) }; });
   r.put('/api/vpn/nodes/:id', async (ctx) => { ownerOnly(ctx); return { node: N.view(await N.update(ctx.params.id, ctx.body, meta(ctx))) }; });

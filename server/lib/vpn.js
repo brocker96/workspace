@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import tls from 'node:tls';
 import { execFile, spawn } from 'node:child_process';
 import { db, getSetting, setSetting, logEvent } from './db.js';
 import { config } from './config.js';
@@ -88,11 +89,22 @@ export function inbound(s, clients) {
     sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true },
   };
 }
+/* ---------- правила (общие для этого сервера и узлов) ---------- */
+// ads — реклама и трекеры в блок (geosite:category-ads-all), torrents — торренты в блок, ipv4 — наружу только по IPv4
+// (если у сервера сломан IPv6), ruDirect — российские сайты мимо VPN в конфиге Xray для клиента (Hiddify — своей настройкой «Регион»)
+export const RULE_KEYS = ['ads', 'torrents', 'ipv4', 'ruDirect'];
+export const rulesOf = () => ({ ads: false, torrents: true, ipv4: false, ruDirect: false, ...(getSetting('vpn.rules', {}) || {}) });
 export function buildConfig(s, nodeId = 0, apiPort = config.xrayApiPort) {
   const inbounds = [{ tag: 'api', listen: '127.0.0.1', port: apiPort, protocol: 'dokodemo-door', settings: { address: '127.0.0.1' } }];
   if (s.enabled) inbounds.push(inbound(s, activeDevices(nodeId).map(client)));
-  const direct = { tag: 'direct', protocol: 'freedom' };
-  if (config.xrayAllowLocal) direct.settings = { finalRules: [{ action: 'allow', network: 'tcp', ip: ['127.0.0.1'], port: config.xrayAllowLocal }] };
+  const R = rulesOf();
+  const direct = { tag: 'direct', protocol: 'freedom', settings: {} };
+  if (R.ipv4) direct.streamSettings = { sockopt: { domainStrategy: 'UseIPv4' } };
+  if (config.xrayAllowLocal) direct.settings.finalRules = [{ action: 'allow', network: 'tcp', ip: ['127.0.0.1'], port: config.xrayAllowLocal }];
+  if (!Object.keys(direct.settings).length) delete direct.settings;
+  const rules = [{ inboundTag: ['api'], outboundTag: 'api' }];
+  if (R.torrents) rules.push({ protocol: ['bittorrent'], outboundTag: 'block' });
+  if (R.ads) rules.push({ domain: ['geosite:category-ads-all'], outboundTag: 'block' });
   return {
     log: { loglevel: 'warning', access: 'none' },
     api: { tag: 'api', services: ['HandlerService', 'StatsService'] },
@@ -100,7 +112,7 @@ export function buildConfig(s, nodeId = 0, apiPort = config.xrayApiPort) {
     policy: { levels: { 0: { statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true } } },
     inbounds,
     outbounds: [direct, { tag: 'block', protocol: 'blackhole' }],
-    routing: { rules: [{ inboundTag: ['api'], outboundTag: 'api' }, { protocol: ['bittorrent'], outboundTag: 'block' }] },
+    routing: { rules },
   };
 }
 /** записать конфиг; true — если он поменялся */
@@ -455,7 +467,13 @@ export function clientConfig(d, reqHost, { socks = 10808, http = 10809, node = n
     inbounds: [{ tag: 'socks', listen: '127.0.0.1', port: socks, protocol: 'socks', settings: { udp: true } }, { tag: 'http', listen: '127.0.0.1', port: http, protocol: 'http' }],
     outbounds: [{ tag: 'proxy', protocol: 'vless',
       settings: { vnext: [{ address: src.host, port: src.port, users: [{ id: d.uuid, encryption: 'none', flow: 'xtls-rprx-vision' }] }] },
-      streamSettings: { network: 'tcp', security: 'reality', realitySettings: { serverName: src.sni, fingerprint: 'chrome', publicKey: src.publicKey, shortId: src.shortId } } }],
+      streamSettings: { network: 'tcp', security: 'reality', realitySettings: { serverName: src.sni, fingerprint: 'chrome', publicKey: src.publicKey, shortId: src.shortId } } },
+    { tag: 'direct', protocol: 'freedom' }],
+    // «российские сайты мимо VPN»: вместе с ними напрямую и локальная сеть
+    routing: { domainStrategy: 'IPIfNonMatch', rules: rulesOf().ruDirect ? [
+      { ip: ['geoip:private'], outboundTag: 'direct' },
+      { domain: ['geosite:category-ru', 'domain:ru', 'domain:su', 'domain:xn--p1ai'], outboundTag: 'direct' }, { ip: ['geoip:ru'], outboundTag: 'direct' },
+    ] : [] },
   };
 }
 
@@ -472,7 +490,7 @@ export async function overview(reqHost) {
   return {
     installed: inst, version: await xrayVersion(), mode: config.xrayMode, running: inst ? await alive() : false,
     enabled: !!s.enabled, port: s.port, sni: s.sni, target: s.target, host: s.host, hostAuto: hostFor({ ...s, host: '' }, reqHost),
-    publicKey: s.publicKey, name: s.name || 'Основной', restarts, nodes: N.all().map(N.view), sshKey: N.sshPublicKey(), cloudflare: config.cloudflare, cfNoIp: config.cloudflare && !s.host && !publicIp(), devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
+    publicKey: s.publicKey, name: s.name || 'Основной', restarts, rules: rulesOf(), nodes: N.all().map(N.view), sshKey: N.sshPublicKey(), cloudflare: config.cloudflare, cfNoIp: config.cloudflare && !s.host && !publicIp(), devices: devices().map(view), log: inst && !(await alive()) ? logTail.slice(-8) : [],
   };
 }
 export async function update(b, meta = {}) {
@@ -492,6 +510,44 @@ export async function update(b, meta = {}) {
   await sync();
 }
 export const restart = () => sync(true);
+/** правила: этот сервер (перезапуск Xray, если конфиг поменялся) и все узлы */
+export async function setRules(b, meta = {}) {
+  const r = rulesOf();
+  for (const k of RULE_KEYS) if (b[k] !== undefined) r[k] = !!b[k];
+  setSetting('vpn.rules', r);
+  logEvent('vpn-rules', { ...meta, detail: JSON.stringify(r) });
+  await sync();
+  await N.pushAll();
+  return r;
+}
+
+/* ---------- подбор маскировки: сайт с TLS 1.3 и h2, настоящим сертификатом и поближе к серверу ---------- */
+export const SNI_CANDIDATES = ['www.microsoft.com', 'www.apple.com', 'dl.google.com', 'www.samsung.com', 'www.nvidia.com', 'www.amd.com', 'www.intel.com',
+  'www.cisco.com', 'www.oracle.com', 'www.mozilla.org', 'addons.mozilla.org', 'www.lovelive-anime.jp', 'swdist.apple.com', 'www.yahoo.com', 'www.asus.com', 'www.dell.com'];
+const hostPortRe = /^(?=.{1,253}(:\d{1,5})?$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/i;
+export const cleanHosts = (list) => [...new Set((Array.isArray(list) && list.length ? list : SNI_CANDIDATES).map((x) => String(x).trim().toLowerCase()).filter((x) => hostPortRe.test(x)))].slice(0, 30);
+function probe(hp, timeout = 4000) {
+  const [host, port] = hp.includes(':') ? [hp.split(':')[0], +hp.split(':')[1]] : [hp, 443];
+  return new Promise((res) => {
+    const t0 = process.hrtime.bigint();
+    let done = false;
+    const end = (r) => { if (done) return; done = true; s.destroy(); res({ host: hp, ...r }); };
+    const s = tls.connect({ host, port, servername: host, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false, timeout }, () => {
+      end({ ok: true, ms: Math.round(Number(process.hrtime.bigint() - t0) / 1e6), tls13: s.getProtocol() === 'TLSv1.3', h2: s.alpnProtocol === 'h2', cert: s.authorized });
+    });
+    s.on('error', (e) => end({ ok: false, error: e.code || e.message }));
+    s.on('timeout', () => end({ ok: false, error: 'нет ответа' }));
+  });
+}
+/** годится: TLS 1.3 и h2; лучше — с настоящим сертификатом и быстрее */
+export const rankSni = (list) => list.map((r) => ({ ...r, good: !!(r.ok && r.tls13 && r.h2) }))
+  .sort((a, b) => (b.good - a.good) || ((b.cert ? 1 : 0) - (a.cert ? 1 : 0)) || ((a.ms ?? 1e9) - (b.ms ?? 1e9)));
+export async function sniCheck(hosts) {
+  const list = cleanHosts(hosts);
+  const out = [];
+  for (let i = 0; i < list.length; i += 8) out.push(...await Promise.all(list.slice(i, i + 8).map((h) => probe(h))));
+  return rankSni(out);
+}
 
 export function startVpn() {
   settings();

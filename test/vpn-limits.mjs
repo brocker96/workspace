@@ -20,7 +20,7 @@ let log = '';
 /* ---------- окружение: чужой сайт для Reality, сайт «в интернете», фейковый Telegram ---------- */
 execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=dest.test',
   '-keyout', path.join(DATA, 'k.pem'), '-out', path.join(DATA, 'c.pem')], { stdio: 'ignore' });
-const dest = https.createServer({ key: fs.readFileSync(path.join(DATA, 'k.pem')), cert: fs.readFileSync(path.join(DATA, 'c.pem')), minVersion: 'TLSv1.3' }, (q, r) => r.end('x')).listen(P.dest, '127.0.0.1');
+const dest = https.createServer({ key: fs.readFileSync(path.join(DATA, 'k.pem')), cert: fs.readFileSync(path.join(DATA, 'c.pem')), minVersion: 'TLSv1.3', ALPNProtocols: ['h2', 'http/1.1'] }, (q, r) => r.end('x')).listen(P.dest, '127.0.0.1');
 const BIG = Buffer.alloc(2 << 20, 7);
 const web = http.createServer((q, r) => r.end(q.url === '/big' ? BIG : 'hello-through-vpn\n')).listen(P.web, '127.0.0.1');
 const sent = [], calls = [], updates = [];
@@ -209,6 +209,25 @@ try {
   await waitFor(async () => !(await hello(P.s2)), 'ключ удалённого гостя');
   ok(!(await own.api('GET', 'vpn')).devices.some((d) => d.id === G), 'гостя удалили — его устройства и ключи ушли');
   ok(await hello(P.s1), 'устройство владельца всё это время работает');
+
+  /* ---------- 6c: правила и подбор маскировки ---------- */
+  let rr = await own.api('PUT', 'vpn/rules', { ads: true, ipv4: true, ruDirect: true, torrents: true });
+  ok(rr.rules.ads && rr.rules.ipv4 && rr.rules.ruDirect, 'правила сохранены');
+  const conf = JSON.parse(fs.readFileSync(path.join(DATA, 'xray', 'config.json'), 'utf8'));
+  ok(conf.routing.rules.some((x) => (x.domain || []).includes('geosite:category-ads-all')) && conf.outbounds[0].streamSettings.sockopt.domainStrategy === 'UseIPv4', 'в конфиге Xray: реклама в блок, наружу по IPv4');
+  await waitFor(async () => (await own.api('GET', 'vpn')).running, 'Xray поднялся с правилами');
+  await waitFor(() => hello(P.s1), 'туннель с правилами');
+  ok(true, 'Xray принял правила (geosite), туннель работает');
+  const cj = await (await fetch(a.sub + '?format=json')).json();
+  ok(cj.routing.rules.some((x) => (x.ip || []).includes('geoip:ru')) && cj.outbounds.some((o) => o.tag === 'direct'), 'конфиг клиента: российские сайты напрямую');
+  fs.writeFileSync(path.join(DATA, 'cj.json'), JSON.stringify(cj));
+  ok(/Configuration OK/.test(execFileSync(XRAY, ['run', '-test', '-c', path.join(DATA, 'cj.json')], { encoding: 'utf8' })), 'Xray принимает конфиг клиента с правилами');
+  await own.api('PUT', 'vpn/rules', { ads: false, ipv4: false, ruDirect: false });
+  ok(!JSON.parse(fs.readFileSync(path.join(DATA, 'xray', 'config.json'), 'utf8')).routing.rules.some((x) => x.domain), 'правила выключаются');
+  rr = await own.api('POST', 'vpn/sni-check', { hosts: ['127.0.0.1:' + P.dest, '127.0.0.1:1', 'плохой хост;rm'] });
+  ok(rr.results.length === 2 && rr.results[0].host === '127.0.0.1:' + P.dest && rr.results[0].good && rr.results[0].tls13 && rr.results[0].h2 && !rr.results[0].cert && rr.results[0].ms >= 0, 'подбор маскировки: TLS 1.3, h2, самоподписанный сертификат — виден, задержка');
+  ok(rr.results[1].ok === false, 'недоступный сайт — внизу, «не ответил»');
+  ok((await g.api('PUT', 'vpn/rules', { ads: true }))._status === 403 || (await g.api('PUT', 'vpn/rules', { ads: true }))._status === 401, 'правила гостю недоступны');
 
   console.log('\nВсе проверки лимитов, оповещений и гостей пройдены ✔');
   await done(0);
