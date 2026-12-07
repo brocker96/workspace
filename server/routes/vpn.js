@@ -11,20 +11,34 @@ const ownerOnly = (ctx) => { if (isGuest(ctx.user)) fail(403, 'Только дл
 const reqHost = (req) => String(req.headers.host || '').replace(/[^\w.:[\]-]/g, '');
 const base = (req) => (config.domain ? 'https://' + config.domain : (req.headers['x-forwarded-proto'] === 'https' ? 'https://' : 'http://') + (reqHost(req) || 'localhost'));
 const meta = (ctx) => ({ ip: ctx.ip, ua: ctx.ua });
+/** устройство, которое можно трогать: владельцу — любое, гостю — только своё (чужое для него «не существует») */
+const mine = (ctx) => {
+  const d = V.deviceOf(ctx.params.id);
+  if (isGuest(ctx.user) && d.user_id !== ctx.user.user_id) fail(404, 'Нет такого устройства');
+  return d;
+};
+/** гость меняет у своего устройства только название и платформу; лимиты, срок, серверы и выключение — владелец */
+const GUEST_FIELDS = ['name', 'platform'];
+const bodyFor = (ctx) => (isGuest(ctx.user) ? Object.fromEntries(GUEST_FIELDS.filter((k) => ctx.body[k] !== undefined).map((k) => [k, ctx.body[k]])) : ctx.body);
 function withLinks(ctx, d) {
   const links = V.links(d, reqHost(ctx.req));
   return { device: V.view(d), sub: base(ctx.req) + '/sub/' + d.token, links, vless: links[0] ? links[0].link : '', name: V.label(d) };
 }
 
 export function registerVpn(r) {
-  r.get('/api/vpn', async (ctx) => { ownerOnly(ctx); return V.overview(reqHost(ctx.req)); });
+  r.get('/api/vpn', async (ctx) => (isGuest(ctx.user) ? V.guestOverview(ctx.user.user_id, reqHost(ctx.req)) : V.overview(reqHost(ctx.req))));
+  r.get('/api/vpn/stats', (ctx) => {
+    const dev = ctx.query.get('device');
+    if (dev && isGuest(ctx.user)) mine({ ...ctx, params: { id: dev } });
+    return V.stats({ range: ctx.query.get('range') || '24h', device: dev ? +dev : null, userId: isGuest(ctx.user) ? ctx.user.user_id : null });
+  });
   r.put('/api/vpn', async (ctx) => { ownerOnly(ctx); await V.update(ctx.body, meta(ctx)); return V.overview(reqHost(ctx.req)); });
   r.post('/api/vpn/restart', async (ctx) => { ownerOnly(ctx); await V.restart(); return V.overview(reqHost(ctx.req)); });
-  r.post('/api/vpn/devices', async (ctx) => { ownerOnly(ctx); return withLinks(ctx, await V.addDevice(ctx.user.user_id, ctx.body, meta(ctx))); });
-  r.get('/api/vpn/devices/:id', (ctx) => { ownerOnly(ctx); return withLinks(ctx, V.devices().find((d) => d.id === +ctx.params.id) || fail(404, 'Нет такого устройства')); });
-  r.put('/api/vpn/devices/:id', async (ctx) => { ownerOnly(ctx); return withLinks(ctx, await V.updateDevice(ctx.params.id, ctx.body, meta(ctx))); });
-  r.post('/api/vpn/devices/:id/rotate', async (ctx) => { ownerOnly(ctx); return withLinks(ctx, await V.rotateDevice(ctx.params.id, meta(ctx))); });
-  r.del('/api/vpn/devices/:id', async (ctx) => { ownerOnly(ctx); await V.removeDevice(ctx.params.id, meta(ctx)); return { ok: true }; });
+  r.post('/api/vpn/devices', async (ctx) => withLinks(ctx, await V.addDevice(ctx.user.user_id, bodyFor(ctx), meta(ctx))));
+  r.get('/api/vpn/devices/:id', (ctx) => withLinks(ctx, mine(ctx)));
+  r.put('/api/vpn/devices/:id', async (ctx) => { mine(ctx); return withLinks(ctx, await V.updateDevice(ctx.params.id, bodyFor(ctx), meta(ctx))); });
+  r.post('/api/vpn/devices/:id/rotate', async (ctx) => { mine(ctx); return withLinks(ctx, await V.rotateDevice(ctx.params.id, meta(ctx))); });
+  r.del('/api/vpn/devices/:id', async (ctx) => { mine(ctx); await V.removeDevice(ctx.params.id, meta(ctx)); return { ok: true }; });
 
   // узлы: свои серверы как дополнительные точки выхода
   r.post('/api/vpn/nodes', async (ctx) => { ownerOnly(ctx); return { node: N.view(await N.add(ctx.body, meta(ctx))) }; });

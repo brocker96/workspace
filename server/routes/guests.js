@@ -7,6 +7,7 @@ import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
 import { accessJson, setAccess, isGuest } from '../lib/access.js';
 import { startSession } from './api.js';
+import * as V from '../lib/vpn.js';
 
 const INVITE_DAYS = 3;
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -20,7 +21,16 @@ function view(u) {
     id: u.id, username: u.username, note: u.note, created: u.created, disabled: !!u.disabled,
     state: u.disabled ? 'disabled' : u.pass ? 'active' : u.invite && u.invite_exp > Date.now() ? 'invited' : 'expired',
     inviteExp: u.pass ? null : u.invite_exp, seen: sess.seen || null, sessions: sess.n, access: accessJson(u.id),
+    vpn: { max: u.vpn_max || 0, limit: u.vpn_limit || 0, devices: db.prepare('SELECT COUNT(*) n FROM vpn_devices WHERE user_id = ?').get(u.id).n },
   };
+}
+/** VPN гостя: сколько устройств можно завести (0 — VPN не выдан) и лимит в месяц для новых устройств (байты) */
+function setVpn(u, v) {
+  if (!v || typeof v !== 'object') return;
+  const max = Math.round(Number(v.max) || 0), limit = Math.round(Number(v.limit) || 0);
+  if (max < 0 || max > 20) fail(400, 'Устройств VPN у гостя — от 0 до 20');
+  if (limit < 0) fail(400, 'Лимит — от 0 (без лимита)');
+  db.prepare('UPDATE users SET vpn_max = ?, vpn_limit = ? WHERE id = ?').run(max, limit, u.id);
 }
 function newInvite(ctx, id) {
   const token = crypto.randomBytes(24).toString('base64url');
@@ -47,11 +57,12 @@ export function registerGuests(r) {
     const id = Number(db.prepare("INSERT INTO users (username, pass, role, note, created) VALUES (?, '', 'guest', ?, ?)")
       .run(name, String(ctx.body.note || '').trim().slice(0, 100), Date.now()).lastInsertRowid);
     if (ctx.body.access) setAccess(id, ctx.body.access);
+    if (ctx.body.vpn) setVpn({ id }, ctx.body.vpn);
     const inv = newInvite(ctx, id);
     logEvent('guest-create', { ip: ctx.ip, ua: ctx.ua, detail: name });
     return { guest: view(guestById(id)), ...inv };
   });
-  r.put('/api/guests/:id', (ctx) => {
+  r.put('/api/guests/:id', async (ctx) => {
     ownerOnly(ctx);
     const u = guestById(ctx.params.id);
     if (ctx.body.note !== undefined) db.prepare('UPDATE users SET note = ? WHERE id = ?').run(String(ctx.body.note || '').trim().slice(0, 100), u.id);
@@ -61,6 +72,9 @@ export function registerGuests(r) {
       logEvent(ctx.body.disabled ? 'guest-disable' : 'guest-enable', { ip: ctx.ip, ua: ctx.ua, detail: u.username });
     }
     if (ctx.body.access !== undefined) { setAccess(u.id, ctx.body.access); logEvent('guest-access', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.access).slice(0, 200) }); }
+    if (ctx.body.vpn !== undefined) { setVpn(u, ctx.body.vpn); logEvent('guest-vpn', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.vpn) }); }
+    // выключили гостя или забрали VPN — его ключи уходят из Xray сразу, вернули — возвращаются
+    if (ctx.body.disabled !== undefined || ctx.body.vpn !== undefined) await V.enforce();
     return { guest: view(guestById(u.id)) };
   });
   r.post('/api/guests/:id/invite', (ctx) => {
@@ -75,9 +89,10 @@ export function registerGuests(r) {
     const u = guestById(ctx.params.id);
     return { closed: db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id).changes };
   });
-  r.del('/api/guests/:id', (ctx) => {
+  r.del('/api/guests/:id', async (ctx) => {
     ownerOnly(ctx);
     const u = guestById(ctx.params.id);
+    await V.dropUser(u.id); // устройства удалятся каскадом — ключи убрать из Xray заранее
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id); // сессии и права — каскадом
     logEvent('guest-delete', { ip: ctx.ip, ua: ctx.ua, detail: u.username });
     return { ok: true };

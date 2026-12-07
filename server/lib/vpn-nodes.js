@@ -252,7 +252,7 @@ export async function tick() {
         const [stats, load, mem, up, cpus] = out.split(/^---$/m).map((x) => x.trim());
         let j = {}; try { j = JSON.parse(stats || '{}'); } catch { /* */ }
         const add = V.parseStats(j);
-        V.addStats(add);
+        V.addStats(add, n.id);
         let u = 0, dn = 0; for (const a of add.values()) { u += a.up; dn += a.down; }
         const [l1, l5] = (load || '').split(/\s+/).map(Number);
         const [mt, ma] = (mem || '').split(/\s+/).map(Number);

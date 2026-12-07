@@ -81,10 +81,16 @@ const SRV = {
 const FILES = new Set(['GET /api/files/list', 'GET /api/files/raw', 'GET /api/files/zip', 'PUT /api/files/upload', 'POST /api/files/mkdir', 'POST /api/files/rename',
   'POST /api/files/move', 'POST /api/files/delete', 'GET /api/files/text', 'PUT /api/files/text']);
 
+// VPN: гость видит и заводит только свои устройства (проверяет routes/vpn.js), и только если владелец выдал VPN
+const VPN = new Set(['GET /api/vpn', 'GET /api/vpn/stats', 'POST /api/vpn/devices', 'GET /api/vpn/devices/:id', 'PUT /api/vpn/devices/:id',
+  'POST /api/vpn/devices/:id/rotate', 'DELETE /api/vpn/devices/:id']);
+export const guestVpn = (userId) => (db.prepare('SELECT vpn_max FROM users WHERE id = ?').get(userId) || {}).vpn_max || 0;
+
 /** проверка запроса гостя; route — шаблон маршрута ('GET /api/servers/:id') */
 export async function guard(ctx, route) {
   if (!isGuest(ctx.user)) return;
   if (own.includes(route)) return;
+  if (VPN.has(route)) { if (!guestVpn(ctx.user.user_id)) fail(403, 'Владелец не выдал тебе VPN', 'forbidden'); return; }
   if (route in SRV) {
     const perm = SRV[route];
     if (perm) need(ctx.user, ctx.params.id, perm === 'view' ? null : perm);

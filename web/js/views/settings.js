@@ -12,7 +12,7 @@
     ['log', 'Журнал', 'clock'],
     ['about', 'О системе', 'info'],
   ];
-  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход', 'check-created': 'Добавлена проверка', 'check-deleted': 'Удалена проверка', 'service-restart': 'Перезапуск сервиса', 'monitor-settings': 'Изменены правила мониторинга', 'telegram-stranger': 'Чужой написал боту', 'guest-create': 'Приглашён гость', 'guest-joined': 'Гость принял приглашение', 'guest-invite': 'Новое приглашение гостю', 'guest-access': 'Изменены права гостя', 'guest-disable': 'Гость отключён', 'guest-enable': 'Гость включён', 'guest-delete': 'Гость удалён', 'server-command': 'Команда в консоли' };
+  const EV = { login: 'Вход', setup: 'Workspace настроен', 'password-changed': 'Пароль изменён', 'recovery-used': 'Вход по коду восстановления', 'recovery-regenerated': 'Новые коды восстановления', 'session-revoked': 'Сессия закрыта', 'telegram-chats': 'Изменены чаты Telegram', 'login-fail': 'Неудачный вход', 'check-created': 'Добавлена проверка', 'check-deleted': 'Удалена проверка', 'service-restart': 'Перезапуск сервиса', 'monitor-settings': 'Изменены правила мониторинга', 'telegram-stranger': 'Чужой написал боту', 'guest-create': 'Приглашён гость', 'guest-joined': 'Гость принял приглашение', 'guest-invite': 'Новое приглашение гостю', 'guest-access': 'Изменены права гостя', 'guest-disable': 'Гость отключён', 'guest-enable': 'Гость включён', 'guest-delete': 'Гость удалён', 'guest-vpn': 'Изменён VPN гостя', 'vpn-device-limit': 'VPN: лимит или срок устройства', 'server-command': 'Команда в консоли' };
 
   function card(title, ic, text, ...body) {
     return h('div.s-card.glass', h('h3', icon(ic), title), text ? h('p', text) : null, body);
@@ -181,6 +181,20 @@
     box.value = () => Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, [...v]]));
     return box;
   }
+  /** VPN гостя: включён ли, сколько устройств, лимит в месяц для каждого нового устройства */
+  function vpnEditor(v) {
+    v = v || { max: 0, limit: 0 };
+    const on = h('input', { type: 'checkbox', checked: v.max > 0 });
+    const max = h('input.input', { type: 'number', min: 1, max: 20, value: v.max || 2 });
+    const lim = h('input.input', { type: 'number', min: 0, step: 1, placeholder: 'без лимита', value: v.limit ? Math.round(v.limit / 1024 ** 3) : '' });
+    const fields = h('div.vpn-guest-vpn', h('label.field', h('span', 'Устройств'), max), h('label.field', h('span', 'Лимит, ГБ в месяц на устройство'), lim));
+    const paint = () => { fields.hidden = !on.checked; };
+    on.addEventListener('change', paint); paint();
+    const box = h('div.g-vpn', h('label.check', on, h('span', 'Дать VPN — гость сам заведёт свои устройства и получит ссылки')), fields,
+      v.devices ? h('p.faint.small', 'Устройств у гостя сейчас: ' + v.devices + '. Без VPN их ключи сразу перестанут работать.') : null);
+    box.value = () => ({ max: on.checked ? Math.max(1, Math.min(20, +max.value || 1)) : 0, limit: on.checked && +lim.value > 0 ? Math.round(+lim.value * 1024 ** 3) : 0 });
+    return box;
+  }
   function linkSheet(r, title) {
     const exp = new Date(r.expires).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
     W.sheet({ title: title || 'Ссылка-приглашение', body: [
@@ -196,18 +210,20 @@
       const user = h('input.input', { placeholder: 'например, vasya', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', maxlength: 32 });
       const note = h('input.input', { placeholder: 'кто это — видишь только ты', maxlength: 100 });
       const acc = accessEditor(servers, {});
-      W.sheet({ title: 'Пригласить гостя', wide: true, body: [h('div.mc-grid', h('label.field', h('span', 'Логин гостя'), user), h('label.field', h('span', 'Заметка'), note)), h('h4.g-h', 'Доступ к серверам'), acc],
+      const vpn = vpnEditor(null);
+      W.sheet({ title: 'Пригласить гостя', wide: true, body: [h('div.mc-grid', h('label.field', h('span', 'Логин гостя'), user), h('label.field', h('span', 'Заметка'), note)), h('h4.g-h', 'Доступ к серверам'), acc, h('h4.g-h', 'VPN'), vpn],
         actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать ссылку', kind: 'primary', icon: 'link', onClick: async (close) => {
-          try { const r = await api.post('guests', { username: user.value.trim(), note: note.value, access: acc.value() }); close(); load(); linkSheet(r); }
+          try { const r = await api.post('guests', { username: user.value.trim(), note: note.value, access: acc.value(), vpn: vpn.value() }); close(); load(); linkSheet(r); }
           catch (e) { W.toast(e.message, 'bad'); }
         } }] });
       setTimeout(() => user.focus(), 50);
     } }, icon('plus'), 'Пригласить');
     function edit(g) {
       const acc = accessEditor(servers, g.access);
-      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы от имени серверов (не от твоего аккаунта и без доступа к остальному Workspace).')],
+      const vpn = vpnEditor(g.vpn);
+      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы от имени серверов (не от твоего аккаунта и без доступа к остальному Workspace).'), h('h4.g-h', 'VPN'), vpn],
         actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', icon: 'check', onClick: async (close) => {
-          try { await api.put('guests/' + g.id, { access: acc.value() }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }
+          try { await api.put('guests/' + g.id, { access: acc.value(), vpn: vpn.value() }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }
         } }] });
     }
     function menu(anchor, g) {
@@ -236,7 +252,7 @@
           list.append(h('div.li.g-li',
             h('div.li-ic' + (cls === 'ok' ? '.ok' : cls === 'bad' ? '.bad' : ''), icon('user')),
             h('div.li-main', h('b', g.username, g.note ? h('span.faint', ' · ' + g.note) : null, h('span.badge.' + cls, { style: { marginLeft: '8px', display: 'inline-flex' } }, st)),
-              h('span', acc.length ? acc.join(' · ') : 'Нет доступа ни к одному серверу'),
+              h('span', (acc.length ? acc.join(' · ') : 'Нет доступа ни к одному серверу') + (g.vpn && g.vpn.max ? ' · VPN: ' + g.vpn.devices + ' из ' + g.vpn.max + ' устройств' : '')),
               h('span.faint', g.seen ? 'был ' + W.ago(g.seen) : g.inviteExp ? 'ссылка до ' + new Date(g.inviteExp).toLocaleDateString('ru-RU') : 'ещё не входил')),
             h('div.li-side.keep', h('button.btn.sm', { type: 'button', onclick: () => edit(g) }, icon('server'), h('span.hide-phone', 'Доступ')),
               h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + g.username, onclick: (e) => menu(e.currentTarget, g) }, icon('more')))));

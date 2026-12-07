@@ -167,6 +167,25 @@ const MIGRATIONS = [
      created INTEGER NOT NULL
    );
    ALTER TABLE vpn_devices ADD COLUMN nodes TEXT;`,
+  // #9 — этап 6b: история трафика по часам (устройство × сервер), лимиты за месяц, гостям — свой VPN.
+  // used — трафик в счёт лимита (за месяц или с последнего сброса), used_month — к какому месяцу он относится (ГГГГ-ММ);
+  // cut — ключ убран из Xray из-за лимита или срока (вернётся сам, когда снова можно)
+  `CREATE TABLE vpn_traffic (
+     device_id INTEGER NOT NULL REFERENCES vpn_devices(id) ON DELETE CASCADE,
+     node_id INTEGER NOT NULL DEFAULT 0,
+     ts INTEGER NOT NULL,                -- начало часа, мс
+     up INTEGER NOT NULL DEFAULT 0,
+     down INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (device_id, node_id, ts)
+   );
+   CREATE INDEX vpn_traffic_ts ON vpn_traffic(ts);
+   ALTER TABLE vpn_devices ADD COLUMN limit_period TEXT NOT NULL DEFAULT 'month';
+   ALTER TABLE vpn_devices ADD COLUMN used INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE vpn_devices ADD COLUMN used_month TEXT;
+   ALTER TABLE vpn_devices ADD COLUMN cut INTEGER NOT NULL DEFAULT 0;
+   UPDATE vpn_devices SET used = up + down;
+   ALTER TABLE users ADD COLUMN vpn_max INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN vpn_limit INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

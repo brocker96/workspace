@@ -11,7 +11,7 @@ import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegr
 const ISSUER = 'Workspace';
 const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const userByName = (n) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(n || '').trim());
-const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner' });
+const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null });
 
 function device(ua) {
   ua = String(ua || '');

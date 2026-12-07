@@ -4,6 +4,7 @@ import { call, send, isAllowedChat, telegramReady, tg, keyboard } from './telegr
 import { logEvent } from './db.js';
 import * as M from './monitor.js';
 import * as sys from './system.js';
+import * as V from './vpn.js';
 
 const esc = tg.esc;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -12,7 +13,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['summary', 'Сводка за день'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -109,6 +110,36 @@ function mutesText() {
     buttons: list.slice(0, 8).map((m) => [{ text: '🔔 Включить: ' + m.name.slice(0, 30), data: 'um:' + m.key }]),
   };
 }
+/* ---------- VPN ---------- */
+const VPN_ICON = { ok: '⚪️', off: '⏸', limit: '⛔️', expired: '⌛️', user: '🚫' };
+async function vpnText() {
+  const o = await V.overview('');
+  const t = V.today();
+  const head = !o.installed ? '🛡 <b>VPN</b> · Xray не установлен' : !o.enabled ? '🛡 <b>VPN выключен</b>' : (o.running ? '🛡 <b>VPN работает</b>' : '🛡 <b>VPN не отвечает</b> 🔴') + ' · порт ' + o.port;
+  const lines = [head, 'Сегодня ↓ ' + bytes(t.down) + ' ↑ ' + bytes(t.up)];
+  if (o.devices.length) {
+    lines.push('', '<b>Устройства</b> (в сети ' + o.devices.filter((d) => d.online && d.status === 'ok').length + ' из ' + o.devices.length + ')');
+    for (const d of o.devices.slice(0, 30)) {
+      const icon = d.status === 'ok' ? (d.online ? '🟢' : '⚪️') : VPN_ICON[d.status];
+      const parts = [d.limit ? bytes(d.used) + ' из ' + bytes(d.limit) + (d.period === 'month' ? ' за месяц' : '') : bytes(d.up + d.down) + ' всего'];
+      if (d.expires) parts.push((d.status === 'expired' ? 'срок вышел ' : 'до ') + new Date(d.expires).toLocaleDateString('ru-RU', { timeZone: M.getMonitorSettings().tz, day: 'numeric', month: 'short' }));
+      if (d.status === 'limit') parts.push('лимит исчерпан');
+      lines.push(icon + ' ' + esc(d.name) + (d.guest ? ' <i>(' + esc(d.guest) + ')</i>' : '') + ' — ' + esc(parts.join(' · ')));
+    }
+  } else lines.push('', 'Устройств пока нет — добавь в Workspace → VPN');
+  if (o.nodes.length) lines.push('', '<b>Серверы</b>: ' + [(o.running ? '🟢 ' : '🔴 ') + esc(o.name), ...o.nodes.map((n) => (!n.enabled ? '⏸ ' : n.online ? '🟢 ' : n.state === 'installing' ? '🟡 ' : '🔴 ') + esc(n.name))].join(' · '));
+  return lines.join('\n');
+}
+/** кнопки: выключить/включить устройство (не больше 12), обновить */
+function vpnButtons() {
+  const list = V.devices().slice(0, 12).map(V.view);
+  const rows = [];
+  for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2).map((d) => ({ text: (d.disabled ? '▶️ ' : '⏸ ') + d.name.slice(0, 22), data: (d.disabled ? 've:' : 'vd:') + d.id })));
+  rows.push([{ text: '🔄 Обновить', data: 'cmd:vpn' }]);
+  return rows;
+}
+const editVpn = async (q) => call('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text: await vpnText(), parse_mode: 'HTML', reply_markup: keyboard(vpnButtons()) }).catch(() => {});
+
 const HELP = '👋 <b>Workspace-бот</b>\n\nПрисылаю оповещения мониторинга с кнопками: заглушить, проверить, перезапустить сервис, логи. Каждый вечер — сводка.\n\n' +
   COMMANDS.map(([c, d]) => '/' + c + ' — ' + d.toLowerCase()).join('\n');
 
@@ -119,6 +150,7 @@ async function command(chat, cmd) {
     case 'checks': return send(chat, checksText(), { buttons: [[{ text: '🔄 Проверить все', data: 'ra' }]] });
     case 'alerts': return send(chat, alertsText());
     case 'top': return send(chat, await topText());
+    case 'vpn': return send(chat, await vpnText(), { buttons: vpnButtons() });
     case 'summary': return send(chat, M.buildSummary());
     case 'mutes': { const m = mutesText(); return send(chat, m.text, { buttons: m.buttons }); }
     default: return send(chat, 'Не знаю такую команду. /help — что я умею.');
@@ -197,7 +229,22 @@ async function callback(q, chat, data) {
     return '';
   }
   if (data === 'top') { await send(chat, await topText(), { silent: true }); return ''; }
+  // VPN: выключить/включить устройство, +10 ГБ, обнулить счётчик, +30 дней
+  if ((m = /^v([devrlx]):(\d+)$/.exec(data))) {
+    const id = +m[2];
+    let d; try { d = V.deviceOf(id); } catch { return 'Устройство удалено'; }
+    const name = '«' + d.name + '»';
+    switch (m[1]) {
+      case 'd': await V.updateDevice(id, { disabled: true }, { detail: 'telegram' }); logEvent('vpn-device-off', { detail: d.name + ' (из Telegram)' }); await editVpn(q); return '⏸ ' + name + ' выключено';
+      case 'e': await V.updateDevice(id, { disabled: false }, { detail: 'telegram' }); logEvent('vpn-device-on', { detail: d.name + ' (из Telegram)' }); await editVpn(q); return '▶️ ' + name + ' включено';
+      case 'l': { const r = await V.addLimit(id, 10 * 1024 ** 3); await editKeyboard(q, null); return '➕ Лимит ' + name + ': ' + bytes(r.limit_bytes); }
+      case 'r': await V.updateDevice(id, { resetUsed: true }, { detail: 'telegram' }); await editKeyboard(q, null); return '♻️ Счётчик ' + name + ' обнулён';
+      case 'x': { const r = await V.extend(id, 30); await editKeyboard(q, null); return '➕ ' + name + ' до ' + new Date(r.expires).toLocaleDateString('ru-RU', { timeZone: M.getMonitorSettings().tz, day: 'numeric', month: 'long' }); }
+      default: return 'Кнопка устарела';
+    }
+  }
   if ((m = /^cmd:(\w+)$/.exec(data))) {
+    if (m[1] === 'vpn') { await editVpn(q); return 'Обновлено'; }
     if (m[1] === 'status') { await call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: statusText(), parse_mode: 'HTML', reply_markup: keyboard(statusButtons()) }).catch(() => {}); return 'Обновлено'; }
     await command(chat, m[1]);
     return '';

@@ -19,23 +19,68 @@
     macos: [['Установщик .dmg', REL + 'Hiddify-MacOS.dmg']],
   };
   const qr = (text) => { const box = h('div.vpn-qr'); if (window.qrcode) { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } return box; };
+  const GB = 1024 ** 3;
+  const RANGES = [['24h', '24 ч'], ['7d', '7 дн'], ['30d', '30 дн']];
+  const dateText = (ts) => new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  const STATUS = { limit: 'лимит исчерпан', expired: 'срок вышел', user: 'VPN не выдан', off: 'отключено' };
+  /** график трафика: ↓ и ↑ по часам или дням */
+  const trafficChart = (s, height = 150) => W.chart({ times: s.times, height, yFmt: (v) => W.bytes(v),
+    tFmt: s.range === '30d' ? (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : undefined,
+    lines: [{ values: s.down, color: '#3b82f6', label: '↓ скачано' }, { values: s.up, color: '#34d399', label: '↑ отдано', fill: false, width: 1.4 }] });
+  const rangeSeg = (cur, onPick) => { const seg = h('div.seg.vpn-range', RANGES.map(([r, t]) => h('button' + (r === cur ? '.on' : ''), { type: 'button', dataset: { r }, onclick: () => { seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === r)); onPick(r); } }, t))); return seg; };
   const seenText = (d) => (d.online ? 'в сети' : d.seen ? 'был ' + W.ago(d.seen) : d.fetched ? 'ключ получен ' + W.ago(d.fetched) : 'ещё не подключался');
 
   W.modViews.vpn = function () {
+    const guest = W.isGuest();
     const page = h('div.page.vpn-page');
     const top = h('div');
-    const nodesBox = h('div.glass.card.vpn-nodes');
+    const statsBox = h('div.glass.card.vpn-stats');
+    const nodesBox = h('div.glass.card.vpn-nodes', { hidden: guest });
     const list = h('div.glass.card.vpn-list');
-    let st = null, timer = null, fast = null;
-    page.append(h('div.hero', h('div', h('h2', 'VPN'), h('p', 'Свой Xray: VLESS + Reality. Отдельный ключ для каждого устройства — отключается одним нажатием.')), h('div.spacer'),
-      h('button.btn.primary', { type: 'button', onclick: () => addSheet() }, icon('plus'), 'Новое устройство')), top, nodesBox, list);
+    let st = null, timer = null, fast = null, range = localStorage.getItem('ws:vpnRange') || '24h', statsAt = 0;
+    page.append(h('div.hero', h('div', h('h2', 'VPN'), h('p', guest ? 'VPN от владельца Workspace: свои устройства, у каждого — своя ссылка и QR.' : 'Свой Xray: VLESS + Reality. Отдельный ключ для каждого устройства — отключается одним нажатием.')), h('div.spacer'),
+      h('button.btn.primary', { type: 'button', onclick: () => addSheet() }, icon('plus'), 'Новое устройство')), top, statsBox, nodesBox, list);
 
     async function load() {
       try { st = await api.get('vpn'); } catch (e) { top.replaceChildren(h('p.muted', e.message)); return; }
-      renderTop(); renderNodes(); renderList();
+      if (guest) { st.nodes = []; renderGuestTop(); } else { renderTop(); renderNodes(); }
+      renderList();
+      if (Date.now() - statsAt > 55000) loadStats();
       // пока узел ставится — обновляем чаще
       clearTimeout(fast);
       if (st.nodes.some((n) => n.state === 'installing')) fast = setTimeout(() => { if (!document.querySelector('.overlay')) load(); }, 2000);
+    }
+
+    /* ---------- трафик: график, кто больше всех, по серверам ---------- */
+    async function loadStats() {
+      statsAt = Date.now();
+      let s; try { s = await api.get('vpn/stats?range=' + range); } catch { return; }
+      if (!st || (!st.devices.length && !s.total.up && !s.total.down)) { statsBox.hidden = true; return; }
+      statsBox.hidden = false;
+      const top5 = s.devices.slice(0, 5), max = Math.max(1, ...top5.map((d) => d.up + d.down));
+      statsBox.replaceChildren(
+        h('div.card-head', h('div.card-title', icon('activity'), 'Трафик'),
+          h('span.vpn-tot', '↓ ', h('b', W.bytes(s.total.down)), ' · ↑ ', h('b', W.bytes(s.total.up))), h('div.spacer'),
+          rangeSeg(range, (r) => { range = r; localStorage.setItem('ws:vpnRange', r); loadStats(); })),
+        trafficChart(s),
+        h('div.vpn-stats-low',
+          h('div', h('div.section-title', 'Больше всех'), top5.length ? top5.map((d) => h('div.vpn-bar-row',
+            h('span.ellipsis', d.name), h('div.vpn-bar', h('i', { style: { width: Math.max(2, ((d.up + d.down) / max) * 100) + '%' } })), h('b', W.bytes(d.up + d.down)))) : h('p.muted.small', 'За этот период трафика не было')),
+          s.nodes.length > 1 ? h('div', h('div.section-title', 'По серверам'), s.nodes.map((n) => h('div.vpn-bar-row', h('span.ellipsis', n.name),
+            h('div.vpn-bar', h('i', { style: { width: Math.max(2, ((n.up + n.down) / Math.max(1, ...s.nodes.map((x) => x.up + x.down))) * 100) + '%' } })), h('b', W.bytes(n.up + n.down))))) : null));
+    }
+
+    /* ---------- гость: что ему выдано ---------- */
+    function renderGuestTop() {
+      const live = st.enabled && st.running;
+      top.replaceChildren(h('div.glass.card.vpn-status',
+        h('div.vpn-state',
+          h('div.vpn-orb' + (live ? '.on' : ''), icon('vpn')),
+          h('div.vpn-state-text', h('b', live ? 'VPN работает' : 'VPN сейчас не работает'),
+            h('span', live ? 'Серверы: ' + (st.servers.join(', ') || '—') : 'Владелец выключил VPN или он перезапускается — попробуй позже'))),
+        h('div.pills',
+          h('span.pill', icon('phone'), 'Устройств ', h('b', st.devices.length + ' из ' + st.max)),
+          st.defaultLimit ? h('span.pill', icon('net'), 'Лимит ', h('b', W.bytes(st.defaultLimit) + ' в месяц на устройство')) : null)));
     }
     const nodeName = (id) => (id === 0 ? st.name : (st.nodes.find((n) => n.id === id) || {}).name || '—');
     const act = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) W.toast(okMsg, 'ok'); await load(); return r; } catch (e) { W.toast(e.message, 'bad'); return null; } };
@@ -81,11 +126,14 @@
       list.classList.remove('empty');
       list.replaceChildren(h('div.card-head', h('div.card-title', icon('phone'), 'Устройства')), ...st.devices.map((d) => {
         const [pl, ic] = PLAT[d.platform] || ['Устройство', 'phone'];
+        const bad = d.status !== 'ok';
         const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + d.name, onclick: () => W.menu(more, [
           { icon: 'qr', label: 'Подключить', onClick: () => connect(d.id) },
+          { icon: 'activity', label: 'Статистика', onClick: () => deviceStatsSheet(d) },
+          guest ? null : { icon: 'clock', label: 'Лимит и срок', onClick: () => limitSheet(d) },
           { icon: 'edit', label: 'Переименовать', onClick: () => renameSheet(d) },
           st.nodes.length ? { icon: 'server', label: 'Серверы', onClick: () => deviceNodesSheet(d) } : null,
-          { icon: d.disabled ? 'play' : 'stop', label: d.disabled ? 'Включить' : 'Отключить', onClick: () => act(() => api.put('vpn/devices/' + d.id, { disabled: !d.disabled }), d.disabled ? 'Устройство включено' : 'Устройство отключено') },
+          guest ? null : { icon: d.disabled ? 'play' : 'stop', label: d.disabled ? 'Включить' : 'Отключить', onClick: () => act(() => api.put('vpn/devices/' + d.id, { disabled: !d.disabled }), d.disabled ? 'Устройство включено' : 'Устройство отключено') },
           { icon: 'refresh', label: 'Новый ключ и ссылка', onClick: async () => {
             if (!(await W.confirm('Новый ключ для «' + d.name + '»?', 'Старая ссылка и ключ перестанут работать — на устройстве нужно будет добавить VPN заново. Делай так, если ссылка могла утечь.', 'Выпустить новый'))) return;
             const r = await act(() => api.post('vpn/devices/' + d.id + '/rotate'), 'Новый ключ готов');
@@ -96,10 +144,15 @@
             if (await W.confirm('Удалить «' + d.name + '»?', 'Ключ перестанет работать сразу, ссылка — тоже.', 'Удалить', true)) act(() => api.del('vpn/devices/' + d.id), 'Устройство удалено');
           } },
         ]) }, icon('more'));
-        return h('div.li.vpn-li' + (d.disabled ? '.off' : ''),
-          h('div.li-ic' + (d.disabled ? '.bad' : d.online ? '.ok' : ''), icon(ic)),
-          h('div.li-main', h('b', d.name, d.disabled ? h('span.badge.bad', 'отключено') : d.online ? h('span.badge.ok', 'в сети') : null),
-            h('span', pl + ' · ↓ ' + W.bytes(d.down) + ' ↑ ' + W.bytes(d.up) + ' · ' + seenText(d) + (d.nodes && st.nodes.length ? ' · только: ' + (d.nodes.map(nodeName).join(', ') || 'нигде') : ''))),
+        const sub = [pl, d.guest ? 'гость ' + d.guest : null, d.limit ? null : '↓ ' + W.bytes(d.down) + ' ↑ ' + W.bytes(d.up), seenText(d),
+          d.expires && d.status !== 'expired' ? 'до ' + dateText(d.expires) : null, d.nodes && st.nodes.length ? 'только: ' + (d.nodes.map(nodeName).join(', ') || 'нигде') : null].filter(Boolean).join(' · ');
+        const frac = d.limit ? Math.min(1, d.used / d.limit) : 0;
+        return h('div.li.vpn-li' + (bad ? '.off' : ''),
+          h('div.li-ic' + (bad ? '.bad' : d.online ? '.ok' : ''), icon(ic)),
+          h('div.li-main', h('b', d.name, bad ? h('span.badge.bad', STATUS[d.status]) : d.online ? h('span.badge.ok', 'в сети') : null),
+            h('span', sub),
+            d.limit ? h('div.vpn-limit', h('div.vpn-bar' + (frac >= 1 ? '.full' : frac >= 0.8 ? '.warn' : ''), h('i', { style: { width: Math.max(1, frac * 100) + '%' } })),
+              h('span', W.bytes(d.used) + ' из ' + W.bytes(d.limit) + (d.period === 'month' ? ' в месяц' : ''))) : null),
           h('button.btn.sm', { type: 'button', 'aria-label': 'Подключить', onclick: () => connect(d.id) }, icon('qr'), h('span.vpn-hide-m', 'Подключить')),
           more);
       }));
@@ -200,6 +253,45 @@
       actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
         if (await act(() => api.put('vpn/devices/' + d.id, { nodes: any.checked ? null : boxes.filter((b) => b.el.checked).map((b) => b.x.id) }), 'Сохранено')) close();
       } }] });
+    }
+
+    /* ---------- лимит и срок ---------- */
+    function limitSheet(d) {
+      let period = d.period || 'month', exp = d.expires;
+      const lim = h('input.input.mono', { type: 'number', min: 0, step: 0.5, placeholder: 'без лимита', value: d.limit ? +(d.limit / GB).toFixed(2) : '' });
+      const per = h('div.seg', [['month', 'В месяц'], ['total', 'Всего']].map(([k, t]) => h('button' + (k === period ? '.on' : ''), { type: 'button', dataset: { k }, onclick: () => { period = k; per.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); } }, t)));
+      const toDate = (ts) => { const x = new Date(ts); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+      const date = h('input.input', { type: 'date', value: exp ? toDate(exp) : '', onchange: () => { exp = date.value ? new Date(date.value + 'T23:59:59').getTime() : null; expText(); } });
+      const expInfo = h('span.faint');
+      const expText = () => expInfo.replaceChildren(exp ? (exp < Date.now() ? 'Срок уже вышел — устройство отключено' : 'Работает до ' + new Date(exp).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) + ', потом отключится само') : 'Бессрочно');
+      const add = (days) => { exp = Math.max(exp || 0, Date.now()) + days * 864e5; date.value = toDate(exp); expText(); };
+      expText();
+      W.sheet({ title: 'Лимит и срок · ' + d.name, body: [
+        h('label.field', h('span', 'Лимит трафика, ГБ'), h('div.vpn-lim-row', lim, per),
+          h('span.faint', 'Сейчас: ' + W.bytes(d.used) + (period === 'month' ? ' в этом месяце' : '') + '. Дойдёт до лимита — устройство отключится само и вернётся ' + (period === 'month' ? '1-го числа' : 'после обнуления') + '. На 80% и 100% придёт оповещение в Telegram.')),
+        h('div.row.wrap', h('button.btn.sm.ghost', { type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; await act(() => api.put('vpn/devices/' + d.id, { resetUsed: true }), 'Счётчик обнулён'); } }, icon('refresh'), 'Обнулить счётчик')),
+        h('label.field', h('span', 'Срок'), date,
+          h('div.row.wrap', [['+7 дней', 7], ['+30 дней', 30], ['+90 дней', 90]].map(([t, n]) => h('button.btn.sm.ghost', { type: 'button', onclick: () => add(n) }, t)),
+            h('button.btn.sm.ghost', { type: 'button', onclick: () => { exp = null; date.value = ''; expText(); } }, 'Бессрочно')), expInfo)],
+      actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (close) => {
+        const gb = parseFloat(String(lim.value).replace(',', '.'));
+        if (await act(() => api.put('vpn/devices/' + d.id, { limit: gb > 0 ? Math.round(gb * GB) : 0, period, expires: exp }), 'Сохранено')) close();
+      } }] });
+    }
+    /* ---------- статистика устройства ---------- */
+    function deviceStatsSheet(d) {
+      let r = range;
+      const box = h('div.vpn-dstats');
+      async function draw() {
+        let s; try { s = await api.get('vpn/stats?range=' + r + '&device=' + d.id); } catch (e) { box.replaceChildren(h('p.muted', e.message)); return; }
+        box.replaceChildren(
+          h('div.pills', h('span.pill', '↓ ', h('b', W.bytes(s.total.down))), h('span.pill', '↑ ', h('b', W.bytes(s.total.up))),
+            h('span.pill', 'Всего за всё время ', h('b', W.bytes(d.up + d.down)))),
+          trafficChart(s, 170),
+          s.nodes.length > 1 ? h('div.pills', s.nodes.map((n) => h('span.pill', icon('server'), n.name + ' ', h('b', W.bytes(n.up + n.down))))) : null);
+      }
+      draw();
+      W.sheet({ title: 'Трафик · ' + d.name, wide: true, body: [rangeSeg(r, (x) => { r = x; draw(); }), box], actions: [{ label: 'Готово', kind: 'primary' }] });
     }
 
     /* ---------- новое устройство ---------- */
