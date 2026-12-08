@@ -281,7 +281,8 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
   const chat = needChat(chatId);
   if (running.has(chat.id)) fail(409, 'Этот чат уже отвечает');
   const s = raw();
-  const prov = provider || chat.provider || s.provider, mdl = String(model || chat.model || s.model || '').trim();
+  const def = defaultModel();
+  const prov = provider || chat.provider || def.prov, mdl = String(model || chat.model || (provider ? '' : def.mdl) || '').trim();
   if (!prov) fail(400, 'Сначала подключи ИИ: добавь ключ хотя бы одного провайдера', 'nokey');
   if (!mdl) fail(400, 'Выбери модель', 'model');
   const cr = creds(prov);
@@ -351,9 +352,21 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
 }
 
 /** разовый ответ без истории и действий (кнопки «✨» в разделах: переписать, пересказать, перевести…) */
-export async function quick({ prompt, text = '', provider, model, system } = {}, emit = () => {}, signal) {
+/** модель по умолчанию: из настроек; если там пусто — из последнего чата, иначе первый подключённый провайдер */
+function defaultModel() {
   const s = raw();
-  const prov = provider || s.provider, mdl = model || s.model;
+  const ok = (id) => { const d = P.PROVIDERS[id], p = s.providers[id] || {}; return !!d && (d.noKey ? !!p.on : !!p.key); };
+  if (s.provider && s.model && ok(s.provider)) return { prov: s.provider, mdl: s.model };
+  const c = db.prepare("SELECT provider, model FROM ai_chats WHERE provider != '' AND model != '' ORDER BY updated DESC LIMIT 20").all().find((r) => ok(r.provider));
+  if (c) return { prov: c.provider, mdl: c.model };
+  const id = Object.keys(P.PROVIDERS).find(ok);
+  if (!id) return { prov: '', mdl: '' };
+  const p = s.providers[id] || {};
+  return { prov: id, mdl: (id === s.provider && s.model) || (p.favorites || [])[0] || P.PROVIDERS[id].suggest || (p.models || [])[0] || '' };
+}
+export async function quick({ prompt, text = '', provider, model, system } = {}, emit = () => {}, signal) {
+  const s = raw(), def = defaultModel();
+  const prov = provider || def.prov, mdl = model || (provider ? '' : def.mdl);
   if (!prov || !mdl) fail(400, 'Сначала подключи ИИ: добавь ключ и выбери модель', 'nokey');
   if (!String(prompt || '').trim()) fail(400, 'Пустой запрос');
   const msg = String(prompt) + (text ? '\n\n<text>\n' + short(text, 150000) + '\n</text>' : '');

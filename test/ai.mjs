@@ -242,6 +242,13 @@ try {
   const q = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body;
   ok(/Тёплый и дружелюбный/.test(q.system[0].text), '✨ тоже с характером модели');
   ok(R.text === 'Короткий пересказ.' && !q.tools && /<text>\nДлинный текст заметки/.test(q.messages[0].content), '✨ разовый ответ: без инструментов и истории');
+  // модель по умолчанию не выбрана (выбирали только в чатах) — ✨ берёт модель последнего чата, а не «подключи ИИ»
+  const keepModel = (await api('GET', 'ai/settings')).model;
+  await api('PUT', 'ai/settings', { model: '' });
+  script.push(A.text('Без умолчания тоже работаю.'));
+  R = await own.stream('ai/quick', { prompt: 'Перескажи', text: 'текст' });
+  ok(R.text === 'Без умолчания тоже работаю.', '✨ без модели по умолчанию — берёт модель из последнего чата');
+  await api('PUT', 'ai/settings', { model: keepModel });
 
   /* ---------- список, поиск, закрепление, удаление ---------- */
   await api('PUT', 'ai/chats/' + chat.id, { pinned: true, title: 'Покупки и дела' });
