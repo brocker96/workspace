@@ -19,6 +19,9 @@ export function registerMail(r) {
   r.del('/api/mail/domains/:id', async (ctx) => { owner(ctx); await M.removeDomain(ctx.params.id, meta(ctx)); return { ok: true }; });
   r.get('/api/mail/domains/:id/dns', (ctx) => { owner(ctx); return M.dnsRecords(ctx.params.id); });
   r.post('/api/mail/domains/:id/dns-check', async (ctx) => { owner(ctx); return M.dnsCheck(ctx.params.id); });
+  r.post('/api/mail/domains/:id/deliverability', async (ctx) => { owner(ctx); return M.deliverability(ctx.params.id); });
+  r.put('/api/mail/deliver', async (ctx) => { owner(ctx); return { deliver: await M.setDeliver(ctx.body) }; });
+  r.post('/api/mail/deliver/test', async (ctx) => { owner(ctx); return M.testSend(ctx.body); });
   r.post('/api/mail/mailboxes', async (ctx) => { owner(ctx); return M.addMailbox(ctx.body, meta(ctx)); });
   r.put('/api/mail/mailboxes/:id', async (ctx) => { owner(ctx); return M.updateMailbox(ctx.params.id, ctx.body, meta(ctx)); });
   r.del('/api/mail/mailboxes/:id', async (ctx) => { owner(ctx); WM.drop(+ctx.params.id); await M.removeMailbox(ctx.params.id, meta(ctx)); return { ok: true }; });

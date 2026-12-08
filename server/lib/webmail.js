@@ -260,7 +260,6 @@ async function compose(box, b, { draft = false } = {}) {
   const opts = {
     from, to, cc, bcc: draft ? bcc : undefined, subject: String(b.subject || '').slice(0, 500), text: String(b.text || ''),
     attachments: atts, inReplyTo: b.inReplyTo || undefined, references: b.references && b.references.length ? [].concat(b.references).slice(-20) : undefined,
-    headers: { 'X-Mailer': 'Workspace' },
   };
   if (b.html) opts.html = String(b.html);
   const { MailComposer } = await L();

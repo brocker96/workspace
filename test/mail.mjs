@@ -6,7 +6,7 @@
 // затем  WS_MAIL_SYSTEM_TEST=1 node test/mail.mjs   (от root)
 process.removeAllListeners('warning');
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import dgram from 'node:dgram';
-import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
+import { spawn, execSync } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 if (process.env.WS_MAIL_SYSTEM_TEST !== '1' || process.getuid() !== 0) { console.log('нужны root и WS_MAIL_SYSTEM_TEST=1 (меняет системную почту) — пропускаю'); process.exit(0); }
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -151,6 +151,16 @@ try {
   const sub = nodemailer.createTransport({ host: '127.0.0.1', port: 587, secure: false, requireTLS: true, tls, auth: { user: 'robot@example.test', pass: robotPw } });
   ok((await sub.sendMail({ from: 'info@example.test', to: 'me@example.test', subject: 'от info', text: '.' })).accepted.length === 1, 'robot@ может отправлять от info@ (пересылка ведёт к нему)');
   ok(await sub.sendMail({ from: 'me@example.test', to: 'me@example.test', subject: 'x', text: '.' }).then(() => false, (e) => /not owned/.test(e.response)), 'а от чужого ящика — нет');
+  // доставляемость: письмо из почтовой программы уходит без домашнего IP и «подписи» программы, а подпись DKIM цела
+  await sub.sendMail({ from: 'robot@example.test', to: 'me@example.test', subject: 'с телефона', text: 'привет', headers: { 'X-Mailer': 'iPhone Mail (21A)', 'User-Agent': 'Thunderbird' } });
+  const hdr = await waitFor(() => imap('me@example.test', 'Пароль ящика 1', async (c) => {
+    const l = await c.getMailboxLock('INBOX'); let out = null;
+    try { for await (const m of c.fetch('1:*', { envelope: true, source: true })) if (m.envelope.subject === 'с телефона') out = m.source.toString().split(/\r?\n\r?\n/)[0]; } finally { l.release(); }
+    return out;
+  }), 'письмо с телефона');
+  ok(!/ESMTPSA|Authenticated sender/.test(hdr) && !/^X-Mailer:/mi.test(hdr) && !/^User-Agent:/mi.test(hdr) && /^DKIM-Signature:.*d=example\.test/mi.test(hdr.replace(/\r?\n[ \t]+/g, ' ')),
+    'с телефона: без домашнего IP (Received ESMTPSA), без X-Mailer/User-Agent, подпись DKIM на месте');
+  ok(/subcleanup/.test(execSync('postconf -P submission/inet/cleanup_service_name').toString()) && /ipv4/.test(execSync('postconf -P smtp/unix/inet_protocols').toString()), 'Postfix: чистка заголовков на 587, наружу только IPv4');
 
   /* ---------- размер, пароль, выключение ---------- */
   ok(await imap('robot@example.test', robotPw, async (c) => (await c.getQuota('INBOX')).storage.limit === 1024 * 1024), 'размер ящика 1 МБ виден в IMAP');
@@ -182,6 +192,29 @@ try {
   zone.set('7.113.0.203.in-addr.arpa|PTR', [HOST]);
   d = await api('POST', `mail/domains/${D}/dns-check`);
   ok(d.ok && d.records.every((x) => x.state === 'ok') && d.ptr.state === 'ok', 'всё заведено — всё зелёное (DKIM длиннее 255 — склеен из частей)');
+  ok(val('spf') === 'v=spf1 ip4:' + IP + ' mx -all' && /adkim=r/.test(val('dmarc')), 'SPF с явным IP сервера, DMARC с выравниванием');
+  /* ---------- доставляемость ---------- */
+  let dl = await api('POST', `mail/domains/${D}/deliverability`);
+  const ck = (k) => dl.checks.find((x) => x.key === k);
+  ok(['spf', 'dkim', 'dmarc', 'mx', 'ptr', 'fcrdns', 'ipv6', 'port25', 'tls', 'queue', 'lists', 'warm'].every((k) => ck(k)), 'доставляемость: все проверки на месте');
+  ok(ck('spf').state === 'ok' && ck('dkim').state === 'ok' && ck('dmarc').state === 'ok' && ck('ptr').state === 'ok' && ck('fcrdns').state === 'ok', 'подлинность и обратная запись — зелёные');
+  ok(ck('lists').state === 'ok' && ck('lists').lists.length === 8 && ck('lists').lists.every((x) => x.state === 'clean'), 'чёрные списки: 6 для IP и 2 для домена, всё чисто');
+  ok(ck('ipv6').state === 'ok' && dl.score >= 7 && dl.score <= 10, 'IPv6 не мешает, оценка ' + dl.score + '/10');
+  zone.set('7.113.0.203.bl.spamcop.net|A', ['127.0.0.2']);
+  zone.set('7.113.0.203.zen.spamhaus.org|A', ['127.255.255.254']);
+  zone.set('_dmarc.example.test|TXT', ['v=DMARC1; p=none']);
+  zone.set('mail.example.test|A', ['198.51.100.9']);
+  dl = await api('POST', `mail/domains/${D}/deliverability`);
+  const bl = ck('lists').lists;
+  ok(ck('lists').state === 'bad' && bl.find((x) => x.name === 'SpamCop').state === 'listed' && bl.find((x) => x.name === 'Spamhaus ZEN').state === 'unknown', 'SpamCop — «в списке», Spamhaus через публичный DNS — «не ответил», а не «в списке»');
+  ok(ck('dmarc').state === 'warn' && /p=none/.test(ck('dmarc').note) && ck('fcrdns').state === 'bad' && /198\.51\.100\.9/.test(ck('fcrdns').note), 'p=none — замечание; PTR-имя ведёт на чужой IP — FCrDNS красный');
+  const low = dl.score;
+  zone.delete('7.113.0.203.bl.spamcop.net|A'); zone.delete('7.113.0.203.zen.spamhaus.org|A');
+  zone.set('_dmarc.example.test|TXT', [val('dmarc')]); zone.set('mail.example.test|A', [IP]);
+  ok(low < (await api('POST', `mail/domains/${D}/deliverability`)).score, 'после исправлений оценка растёт');
+  r = await api('PUT', 'mail/deliver', { ipv6: true });
+  ok(r.deliver.ipv6 === true && JSON.parse(fs.readFileSync(path.join(DATA, 'mail.json'), 'utf8')).deliver.ipv6 === true, 'переключатель IPv6 доходит до службы почты');
+  await api('PUT', 'mail/deliver', { ipv6: false });
   zone.set('example.test|TXT', ['v=spf1 mx -all', 'v=spf1 include:_spf.google.com ~all']);
   zone.set('mail.example.test|A', ['104.21.1.1']);
   zone.set('ws._domainkey.example.test|TXT', ['v=DKIM1; k=rsa; p=AAAA']);

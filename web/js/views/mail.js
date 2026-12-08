@@ -67,6 +67,7 @@
         s.errors && s.errors.length ? h('pre.vpn-log.mono', s.errors.join('\n')) : null,
         h('div.row.vpn-acts',
           h('button.btn.sm', { type: 'button', onclick: () => clientSheet() }, icon('phone'), 'Настройки для программ'),
+          st.domains.length ? h('button.btn.sm', { type: 'button', onclick: () => deliverSheet(st.domains[0]) }, icon('inbox'), 'Не в спам: проверка') : null,
           h('button.btn.sm.ghost', { type: 'button', onclick: (e) => { e.currentTarget.disabled = true; act(() => api.post('mail/sync'), 'Обновлено'); } }, icon('refresh'), 'Обновить'))));
       top.replaceChildren(...out);
     }
@@ -83,6 +84,7 @@
       doms.replaceChildren(head, ...st.domains.map((d) => {
         const more = h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + d.display, onclick: () => W.menu(more, [
           { icon: 'shieldCheck', label: 'DNS-записи', onClick: () => dnsSheet(d) },
+          { icon: 'inbox', label: 'Доставляемость (не в спам)', onClick: () => deliverSheet(d) },
           { icon: 'plus', label: 'Новый ящик', onClick: () => boxSheet(d.id) },
           { icon: 'send', label: 'Новая пересылка', onClick: () => aliasSheet(null, d.id) },
           '-',
@@ -91,6 +93,7 @@
         return h('div.li',
           h('div.li-ic', icon('globe')),
           h('div.li-main', h('b', d.display), h('span', [pl(d.mailboxes, 'ящик', 'ящика', 'ящиков'), d.aliases ? pl(d.aliases, 'пересылка', 'пересылки', 'пересылок') : null, d.dkim ? 'DKIM готов' : 'DKIM создаётся…'].filter(Boolean).join(' · '))),
+          h('button.btn.sm', { type: 'button', 'aria-label': 'Доставляемость ' + d.display, onclick: () => deliverSheet(d) }, icon('inbox'), h('span.vpn-hide-m', 'Не в спам')),
           h('button.btn.sm', { type: 'button', 'aria-label': 'DNS-записи ' + d.display, onclick: () => dnsSheet(d) }, icon('shieldCheck'), h('span.vpn-hide-m', 'DNS-записи')),
           more);
       }));
@@ -147,6 +150,67 @@
         h('div.row', check, h('div.spacer')), sum, box],
       actions: [{ label: 'Готово', kind: 'primary' }] });
       run(false).then(() => run(true));
+    }
+
+    /* ---------- доставляемость ---------- */
+    const DL_GROUPS = [['auth', 'Подлинность', 'shieldCheck'], ['server', 'Сервер', 'server'], ['rep', 'Репутация', 'star']];
+    const DL_STATE = { ok: ['в порядке', 'ok', 'check'], warn: ['стоит поправить', 'warn', 'alert'], bad: ['мешает', 'bad', 'x'], info: ['важно знать', '', 'info'] };
+    function deliverSheet(d) {
+      const body = h('div.dl', h('p.muted.small', 'Проверяю DNS, обратную запись, чёрные списки и очередь…'));
+      async function run() {
+        body.replaceChildren(h('div.dl-load', h('div.ai-typing', h('i'), h('i'), h('i')), h('span.muted.small', 'Проверяю DNS, обратную запись, чёрные списки и очередь…')));
+        let R;
+        try { R = await api.post('mail/domains/' + d.id + '/deliverability'); } catch (e) { body.replaceChildren(h('p.muted.small', e.message)); return; }
+        const bad = R.checks.filter((c) => c.state === 'bad').length, warn = R.checks.filter((c) => c.state === 'warn').length;
+        const L = 2 * Math.PI * 44;
+        const ring = h('div.dl-ring.' + (R.score >= 9 ? 'ok' : R.score >= 6 ? 'warn' : 'bad'));
+        ring.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" class="rg-bg"/><circle cx="50" cy="50" r="44" class="rg-fg" stroke-dasharray="' + L + '" stroke-dashoffset="' + (L * (1 - R.score / 10)) + '" transform="rotate(-90 50 50)"/></svg>';
+        ring.append(h('div.dl-ring-t', h('b', R.score), h('span', 'из 10')));
+        const head = h('div.dl-head', ring, h('div',
+          h('h3', R.score >= 9 ? 'Сервер настроен как надо' : bad ? 'Есть то, что кладёт письма в спам' : 'Почти идеально'),
+          h('p.muted.small', bad || warn ? [bad ? pl(bad, 'проблема', 'проблемы', 'проблем') : null, warn ? pl(warn, 'замечание', 'замечания', 'замечаний') : null].filter(Boolean).join(' и ') + ' — ниже, как исправить.'
+            : 'Техника в порядке. Если письма всё равно в спаме — дело в репутации нового домена: смотри «Как выбраться из спама».'),
+          h('div.row', h('button.btn.sm', { type: 'button', onclick: run }, icon('refresh'), 'Проверить снова'), h('span.faint.small', R.host + ' · ' + R.ip))));
+        const groups = DL_GROUPS.map(([g, title, ic]) => {
+          const list = R.checks.filter((c) => c.group === g);
+          return h('div.dl-group', h('div.dl-gh', icon(ic), h('b', title)), list.map((c) => {
+            const [txt, cls, ico] = DL_STATE[c.state] || DL_STATE.info;
+            const more = [];
+            if (c.fix) more.push(h('div.dl-fix', icon('wrench'), h('span', c.fix)));
+            if (c.reasons && c.reasons.length) more.push(h('div.dl-reasons', c.reasons.map((x) => h('div', h('b.mono', x.to), h('span.mono', x.why)))));
+            if (c.lists) more.push(h('div.dl-lists', c.lists.map((x) => h('a.dl-bl.' + x.state, { href: x.url, target: '_blank', rel: 'noopener', title: x.what },
+              h('i'), x.name, h('span', x.state === 'clean' ? 'чисто' : x.state === 'listed' ? 'в списке' : 'не ответил')))));
+            if (c.key === 'ipv6' && c.ipv6 && c.ipv6.has) {
+              const sw = h('input', { type: 'checkbox', checked: !!R.deliver.ipv6, onchange: async () => { sw.disabled = true; try { await api.put('mail/deliver', { ipv6: sw.checked }); W.toast(sw.checked ? 'Письма пойдут и по IPv6' : 'Письма уходят только по IPv4', 'ok'); setTimeout(run, 1500); } catch (e) { W.toast(e.message, 'bad'); sw.checked = !sw.checked; } sw.disabled = false; } });
+              more.push(h('label.dl-sw', h('span.switch', sw, h('i')), h('span', 'Отправлять и по IPv6 ', h('span.faint', '— только если у IPv6 есть PTR на ' + R.host))));
+            }
+            return h('div.dl-item.' + (cls || 'info'), h('div.dl-ic', icon(ico)),
+              h('div.dl-main', h('div.dl-t', h('b', c.title), h('span.badge' + (cls ? '.' + cls : ''), txt)), c.note ? h('span.dl-note', c.note) : null, more));
+          }));
+        });
+        // проверочное письмо
+        const boxes = st.mailboxes.filter((b) => b.domain_id === d.id && b.active);
+        const from = h('select.input', boxes.map((b) => h('option', { value: b.id }, b.display)));
+        const to = inp({ placeholder: 'test-xxxx@srv1.mail-tester.com или твой@gmail.com', type: 'email' });
+        const send = h('button.btn.primary', { type: 'button', onclick: async () => {
+          send.disabled = true;
+          try { await api.post('mail/deliver/test', { box: +from.value, to: to.value }); W.toast('Письмо ушло на ' + to.value, 'ok'); } catch (e) { W.toast(e.message, 'bad'); }
+          send.disabled = false;
+        } }, icon('send'), 'Отправить');
+        const test = h('div.dl-group', h('div.dl-gh', icon('send'), h('b', 'Проверочное письмо')),
+          boxes.length ? h('div.dl-test',
+            h('p.small', 'Открой ', h('a', { href: 'https://www.mail-tester.com/', target: '_blank', rel: 'noopener' }, 'mail-tester.com'), ', скопируй адрес оттуда и отправь на него письмо — сайт покажет оценку из 10 и что именно не так. Или отправь себе в Gmail и открой «⋮ → Показать оригинал»: там должно быть SPF, DKIM и DMARC — PASS.'),
+            h('div.dl-test-row', from, to, send)) : h('p.muted.small', 'Сначала создай ящик на этом домене'));
+        const tips = h('div.dl-group', h('div.dl-gh', icon('sparkles'), h('b', 'Как выбраться из спама')), h('ol.dl-tips',
+          h('li', h('b', 'Нажимай «Не спам»'), ' в Gmail на своих письмах и добавь адрес в контакты — это самый сильный сигнал для Gmail.'),
+          h('li', h('b', 'Переписывайся с живыми людьми'), ': ответы на твои письма поднимают репутацию быстрее всего. Первые 2–4 недели не делай рассылок на много адресов сразу.'),
+          h('li', h('b', 'Пиши как человек'), ': тема и обращение, текст, а не одна ссылка или картинка, без сокращателей ссылок и «КУПИ СЕЙЧАС».'),
+          h('li', h('b', 'Подключи Google Postmaster Tools'), ' (', h('a', { href: 'https://postmaster.google.com/', target: '_blank', rel: 'noopener' }, 'postmaster.google.com'), ') — Gmail покажет репутацию домена и IP. Нужна одна TXT-запись, её добавишь как остальные.'),
+          h('li', h('b', 'Не меняй IP и домен'), ': репутация копится у пары «домен + IP», переезд обнуляет её.')));
+        body.replaceChildren(head, ...groups, test, tips);
+      }
+      W.sheet({ title: 'Не в спам · ' + d.display, wide: true, body: [body], actions: [{ label: 'Готово', kind: 'primary' }] });
+      run();
     }
 
     /* ---------- ящики ---------- */
