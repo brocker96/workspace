@@ -382,6 +382,10 @@ const MIGRATIONS = [
    );
    ALTER TABLE vpn_devices ADD COLUMN panel INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE users ADD COLUMN gate_invite INTEGER NOT NULL DEFAULT 0;`,
+  // конструктор аккаунтов: права гостя по разделам { раздел: [действия] }; у ИИ-чатов — хозяин (NULL — владелец)
+  `ALTER TABLE users ADD COLUMN perms TEXT NOT NULL DEFAULT '{}';
+   ALTER TABLE ai_chats ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+   CREATE INDEX ai_chats_user ON ai_chats(user_id);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');

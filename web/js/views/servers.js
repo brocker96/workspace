@@ -46,7 +46,7 @@
     const page = h('div.page.srv-page');
     const pills = h('div.pills');
     const grid = h('div.srv-grid');
-    const guest = W.isGuest();
+    const guest = W.limited('servers', 'manage');
     page.append(h('div.hero', h('div', h('h2', 'Серверы'), h('p', guest ? 'Серверы, к которым тебе дали доступ' : 'Minecraft, боты и сайты: консоль, порты, файлы и автозапуск'), pills), h('div.spacer'),
       guest ? null : h('button.btn.primary', { type: 'button', onclick: () => createSheet() }, icon('plus'), 'Новый сервер')), grid);
     let timer = null, first = true;
@@ -280,7 +280,7 @@
       const sh = W.sheet({ title: 'Подсказать команду', body: q, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Подсказать', kind: 'primary', icon: 'sparkles', onClick: go }] });
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(sh.close); });
     };
-    const aiB = W.ai && !W.isGuest() ? W.ai.button({ title: 'Консоль «' + s0.name + '»', text: logText, actions: [
+    const aiB = W.ai && W.can('ai', 'chat') ? W.ai.button({ title: 'Консоль «' + s0.name + '»', text: logText, actions: [
       { label: 'Разобрать лог', icon: 'info', prompt: 'Разбери этот лог сервера: что происходит, есть ли ошибки и предупреждения, на что обратить внимание. Коротко.' },
       { label: 'Почему падает / ошибки', icon: 'alert', prompt: 'Найди в логе причину ошибок или падения и дай пошаговое исправление (конфиги, плагины, память, версия Java).' },
       { label: 'Подсказать команду…', icon: 'terminal', run: () => askCmd() },
@@ -328,7 +328,7 @@
     });
     termEl.addEventListener('click', () => { if (!getSelection().toString()) inp.focus(); });
     connect();
-    if (!W.isGuest() && W.aiCtx) W.aiCtx.servers = () => ({ label: 'Сервер «' + s0.name + '»', text: logText().slice(-12000), chips: [{ label: 'Что в логе?', prompt: 'Что происходит на сервере по логу?' }, { label: 'Есть ошибки?', prompt: 'Есть ли ошибки в логе сервера и как их исправить?' }] });
+    if (W.can('ai', 'chat') && W.aiCtx) W.aiCtx.servers = () => ({ label: 'Сервер «' + s0.name + '»', text: logText().slice(-12000), chips: [{ label: 'Что в логе?', prompt: 'Что происходит на сервере по логу?' }, { label: 'Есть ошибки?', prompt: 'Есть ли ошибки в логе сервера и как их исправить?' }] });
     // сервер перезапустился — переподключаемся к новому процессу
     let lastStarted = s0.started;
     const ro = new ResizeObserver(() => emu.fit()); ro.observe(termEl);
@@ -443,7 +443,7 @@
     const s = ctx.s();
     const list = h('div.srv-files.glass');
     ctx.body.append(h('div.srv-fhead', h('p.faint', 'Включённые плагины загрузятся при следующем запуске сервера.'), h('div.spacer'),
-      W.isGuest() ? null : h('button.btn.sm', { type: 'button', onclick: () => fromProject() }, icon('code'), 'Из проекта в «Коде»'),
+      W.limited('servers', 'manage') || !W.can('code', 'view') ? null : h('button.btn.sm', { type: 'button', onclick: () => fromProject() }, icon('code'), 'Из проекта в «Коде»'),
       h('button.btn.sm', { type: 'button', onclick: () => upload() }, icon('upload'), 'Загрузить jar')), list);
     async function load() {
       let r; try { r = await api.get('servers/' + s.id + '/plugins'); } catch (e) { list.replaceChildren(h('p.muted.pad', e.message)); return; }
@@ -723,8 +723,8 @@
 
   // Ctrl+K: новый сервер и переход к каждому (список — из последней загрузки)
   let known = [];
-  W.serversCommands = () => [...(W.isGuest() ? [] : [{ group: 'Серверы', icon: 'plus', label: 'Новый сервер', run: () => { W.go('#/m/servers'); setTimeout(createSheet, 150); } }]),
+  W.serversCommands = () => [...(W.limited('servers', 'manage') ? [] : [{ group: 'Серверы', icon: 'plus', label: 'Новый сервер', run: () => { W.go('#/m/servers'); setTimeout(createSheet, 150); } }]),
     ...known.map((s) => ({ group: 'Серверы', icon: KIND_IC[s.kind] || 'server', label: 'Сервер: ' + s.name, hint: (STATE[s.state] || [''])[0], run: () => W.go('#/m/servers/' + s.id) }))];
   const remember = (list) => { known = list.map((s) => ({ id: s.id, name: s.name, kind: s.kind, state: s.state })); };
-  if (W.user) api.get('servers').then((r) => remember(r.servers), () => {});
+  if (W.user && W.sees('servers')) api.get('servers').then((r) => remember(r.servers), () => {});
 })();

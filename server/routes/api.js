@@ -3,7 +3,7 @@ import { db, getSetting, setSetting, logEvent } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
-import { guestMail } from '../lib/access.js';
+import { guestMail, permsJson, accessOf } from '../lib/access.js';
 import { snapshot } from '../lib/system.js';
 import { disconnectAll } from '../lib/sftp.js';
 import { killAll as killTerminals } from '../lib/term.js';
@@ -12,7 +12,7 @@ import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegr
 const ISSUER = 'Workspace';
 const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const userByName = (n) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(n || '').trim());
-const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null, mail: u.role === 'guest' ? guestMail(u.id) : null });
+const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null, mail: u.role === 'guest' ? guestMail(u.id) : null, perms: u.role === 'guest' ? permsJson(u.id) : null, servers: u.role === 'guest' ? accessOf(u.id).size : null });
 
 function device(ua) {
   ua = String(ua || '');

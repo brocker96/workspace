@@ -7,6 +7,26 @@
   W.state = {};
   W.user = null;
   W.isGuest = () => !!(W.user && W.user.role === 'guest');
+  /* права гостя из конструктора аккаунтов: { раздел: [действия] }; владельцу можно всё */
+  W.can = (mod, act) => !W.isGuest() || !!(W.user.perms && (W.user.perms[mod] || []).includes(act));
+  /** гостю без этого права — только «своё» (свои устройства, ящики, серверы) */
+  W.limited = (mod, act) => W.isGuest() && !W.can(mod, act);
+  /** виден ли раздел в меню */
+  W.sees = (id) => {
+    if (!W.isGuest()) return true;
+    const p = W.user.perms || {};
+    if (id === 'settings') return true;
+    if (id === 'servers') return !!p.servers || !!W.user.servers;
+    if (id === 'vpn') return !!p.vpn || !!W.user.vpn;
+    if (id === 'mail') return !!p.mail || !!W.user.mail;
+    return !!p[id];
+  };
+  /** куда вести гостя по умолчанию: первый открытый раздел */
+  W.startHash = () => {
+    if (!W.isGuest()) return '#/';
+    const m = W.MODULES.find((x) => x.group && W.sees(x.id));
+    return m ? W.modHash(m) : '#/settings/security';
+  };
   const root = document.getElementById('app');
 
   /* подсветка карточек за курсором */
@@ -26,13 +46,14 @@
     const parts = raw.split('/').filter(Boolean);
     if (parts[0] === 'invite' && (!W.user || W.isGuest())) return ['invite'];
     if (!W.user) return W.state.setup ? ['setup'] : ['login'];
-    // гость: только «Серверы», выданные VPN и почта, свои настройки безопасности
+    // гость: только разделы, которые ему включил владелец, и свои настройки безопасности
     if (W.isGuest()) {
       if (parts[0] === 'settings' && (!parts[1] || ['security', 'sessions'].includes(parts[1]))) return ['settings', parts[1]];
-      if (parts[0] === 'm' && parts[1] === 'servers') return ['module', 'servers', parts[2]];
-      if (parts[0] === 'm' && parts[1] === 'vpn' && W.user.vpn) return ['module', 'vpn'];
-      if (parts[0] === 'm' && parts[1] === 'mail' && W.user.mail) return ['module', 'mail'];
-      return ['module', 'servers'];
+      if (!parts.length && W.sees('home')) return ['home'];
+      if (parts[0] === 'm' && parts[1] && parts[1] !== 'home' && W.sees(parts[1])) return ['module', parts[1], parts[2]];
+      const start = W.startHash().replace(/^#\/?/, '').split('/').filter(Boolean);
+      if (!start.length) return ['home'];
+      return start[0] === 'settings' ? ['settings', start[1]] : ['module', start[1], start[2]];
     }
     if (!parts.length) return ['home'];
     if (parts[0] === 'settings') return ['settings', parts[1]];
@@ -56,7 +77,7 @@
     const groups = [];
     W.MODULES.forEach((m) => {
       if (!m.group) return;
-      if (W.isGuest() && m.id !== 'servers' && !(m.id === 'vpn' && W.user.vpn) && !(m.id === 'mail' && W.user.mail)) return;
+      if (!W.sees(m.id)) return;
       let g = groups.find((x) => x.name === m.group);
       if (!g) groups.push((g = { name: m.group, items: [] }));
       g.items.push(m);
@@ -70,7 +91,7 @@
       { icon: 'logout', label: 'Выйти', danger: true, onClick: logout },
     ]);
     const side = h('aside.side',
-      h('div.side-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/' }, W.logo(false, 'Workspace'))),
+      h('div.side-top', h('a', { href: W.startHash() }, W.logo(false, 'Workspace'))),
       h('button.side-search', { type: 'button', onclick: () => W.palette() }, icon('search'), 'Поиск и команды', h('kbd', 'Ctrl K')),
       nav,
       h('a.nav-item', { href: '#/settings', dataset: { id: 'settings' } }, icon('settings'), h('span', 'Настройки')),
@@ -81,20 +102,22 @@
 
     const title = h('h1');
     const mTitle = h('h1');
-    const aiBtn = (cls) => W.isGuest() ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'ИИ', title: 'ИИ — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
+    const aiBtn = (cls) => !W.can('ai', 'chat') ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'ИИ', title: 'ИИ — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
     const topbar = h('header.topbar', title, h('div.spacer'), aiBtn(),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Поиск', onclick: () => W.palette() }, icon('search')),
       h('a.icon-btn', { href: '#/settings', 'aria-label': 'Настройки' }, icon('settings')));
-    const mTop = h('header.m-top', h('a', { href: W.isGuest() ? '#/m/servers' : '#/', 'aria-label': 'Главная' }, W.logo(false, '')), mTitle, aiBtn('.m'),
+    const mTop = h('header.m-top', h('a', { href: W.startHash(), 'aria-label': 'Главная' }, W.logo(false, '')), mTitle, aiBtn('.m'),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Аккаунт', onclick: userMenu }, h('div.avatar', { style: { width: '30px', height: '30px', fontSize: '13px' } }, W.user.username.slice(0, 1))));
 
     const tab = (id, ic, label, href, extra) => h('a.tab' + (extra || ''), { href, dataset: { id } }, extra ? h('span.bubble', icon(ic)) : icon(ic), h('span', label));
+    // гость: первые два открытых раздела, «Команды», ещё один и «Ещё»/«Аккаунт»
+    const gmods = W.MODULES.filter((m) => m.group && W.sees(m.id));
+    const gtab = (m) => tab(m.id, m.icon, m.title, W.modHash(m));
     const tabs = W.isGuest() ? h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
-      tab('servers', 'server', 'Серверы', '#/m/servers'),
+      gmods.slice(0, 2).map(gtab),
       h('button.tab.center', { type: 'button', 'aria-label': 'Поиск и команды', onclick: () => W.palette() }, h('span.bubble', icon('command')), h('span', 'Команды')),
-      W.user.vpn ? tab('vpn', 'vpn', 'VPN', '#/m/vpn') : null,
-      W.user.mail ? tab('mail', 'mail', 'Почта', '#/m/mail') : null,
-      tab('settings', 'settings', 'Аккаунт', '#/settings/security'))
+      gmods.length > 4 ? [gtab(gmods[2]), h('button.tab', { type: 'button', dataset: { id: 'more' }, onclick: moreSheet }, icon('grid'), h('span', 'Ещё'))]
+        : [gmods.slice(2, 4).map(gtab), gmods.length < 4 ? tab('settings', 'settings', 'Аккаунт', '#/settings/security') : null])
       : h('nav.tabbar', { 'aria-label': 'Быстрые разделы' },
       tab('home', 'home', 'Главная', '#/'),
       tab('monitor', 'activity', 'Сервер', '#/m/monitor'),
@@ -112,14 +135,14 @@
   }
   function moreSheet() {
     const body = h('div.tiles', { style: { gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px' } },
-      W.MODULES.filter((m) => m.id !== 'home').map((m) => h('a.tile.glass', { href: W.modHash(m), style: { minHeight: '96px', padding: '14px', gap: '8px' }, onclick: () => W.closeSheets() },
+      W.MODULES.filter((m) => m.id !== 'home' && W.sees(m.id)).map((m) => h('a.tile.glass', { href: W.modHash(m), style: { minHeight: '96px', padding: '14px', gap: '8px' }, onclick: () => W.closeSheets() },
         h('div.tile-ic', { style: { width: '36px', height: '36px' } }, icon(m.icon)), h('b', { style: { fontSize: '13px' } }, m.title))));
     W.sheet({ title: 'Все разделы', body: [body, h('button.btn.danger.block', { type: 'button', onclick: () => { W.closeSheets(); logout(); } }, icon('logout'), 'Выйти')] });
   }
   function markActive(id) {
     if (!shell) return;
     shell.side.querySelectorAll('[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id));
-    const tabIds = W.isGuest() ? ['servers', 'vpn', 'mail', 'settings'] : ['home', 'monitor', 'vault'];
+    const tabIds = W.isGuest() ? [...shell.tabs.querySelectorAll('.tab[data-id]')].map((a) => a.dataset.id).filter((x) => x !== 'more') : ['home', 'monitor', 'vault'];
     shell.tabs.querySelectorAll('.tab[data-id]').forEach((a) => a.classList.toggle('on', a.dataset.id === id || (a.dataset.id === 'more' && id && !tabIds.includes(id))));
   }
 
@@ -131,7 +154,7 @@
   const TABS_MAX = 10;
   const T = { list: [], active: null };
   const keyOf = (route) => (route[0] === 'module' ? 'm:' + route[1] : route[0]);
-  const validKey = (k) => k === 'home' || k === 'settings' || (k.startsWith('m:') && !!W.mod(k.slice(2)));
+  const validKey = (k) => (k === 'home' && W.sees('home')) || k === 'settings' || (k.startsWith('m:') && !!W.mod(k.slice(2)) && W.sees(k.slice(2)));
   function metaOf(key) {
     if (key === 'home') return { title: 'Главная', icon: 'home' };
     if (key === 'settings') return { title: 'Настройки', icon: 'settings' };
@@ -279,12 +302,12 @@
   function commands() {
     const list = [];
     if (W.isGuest()) {
-      list.push({ group: 'Разделы', icon: 'server', label: 'Серверы', run: () => W.go('#/m/servers') });
-      if (W.user.vpn) list.push({ group: 'Разделы', icon: 'vpn', label: 'VPN', run: () => W.go('#/m/vpn') });
-      if (W.user.mail) list.push({ group: 'Разделы', icon: 'mail', label: 'Почта', run: () => W.go('#/m/mail') });
+      W.MODULES.filter((m) => m.group && W.sees(m.id)).forEach((m) => list.push({ group: 'Разделы', icon: m.icon, label: m.title, run: () => W.go(W.modHash(m)) }));
       [['security', 'Сменить пароль', 'key'], ['access', 'Доступ: шлюз и пропуска WireGuard', 'shield'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor']]
         .forEach(([t, l, ic]) => list.push({ group: 'Аккаунт', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
-      if (W.serversCommands) list.push(...W.serversCommands());
+      if (W.serversCommands && W.sees('servers')) list.push(...W.serversCommands());
+      if (W.filesCommands && W.sees('files')) list.push(...W.filesCommands());
+      if (W.termCommands && W.sees('terminal')) list.push(...W.termCommands());
       list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
       return list;
     }

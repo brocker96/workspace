@@ -122,7 +122,7 @@ try {
   // владелец: гость активен, права можно поменять
   await page.reload();
   await page.locator('.g-li', { hasText: 'vasya' }).getByText('активен').waitFor();
-  await page.locator('.g-li', { hasText: 'vasya' }).getByRole('button', { name: 'Доступ' }).click();
+  await page.locator('.g-li', { hasText: 'vasya' }).getByRole('button', { name: 'Права' }).click();
   await page.locator('.sheet .g-srv', { hasText: 'Бот Васи' }).locator('.g-perms .check', { hasText: 'Файлы' }).locator('input').check();
   await page.locator('.sheet').getByRole('button', { name: 'Сохранить' }).click();
   await page.locator('.g-li', { hasText: 'Бот Васи — консоль, питание, файлы' }).waitFor();
@@ -131,6 +131,35 @@ try {
   await gp.locator('.seg button', { hasText: 'Файлы' }).click();
   await gp.locator('.srv-frow', { hasText: 'main.py' }).waitFor();
   ok(true, 'выданное право «Файлы» появилось у гостя сразу');
+  // конструктор: включить гостю «Заметки» (только смотреть) — раздел появляется в меню, писать нельзя
+  await page.locator('.g-li', { hasText: 'vasya' }).getByRole('button', { name: 'Права' }).click();
+  const mod = (t) => page.locator('.sheet .g-mod', { has: page.locator('.g-mod-head b', { hasText: new RegExp('^' + t + '$') }) });
+  await mod('Заметки').locator('.g-mod-head').click();
+  const chips = mod('Заметки').locator('.g-chip');
+  ok(await chips.count() === 2 && /\bon\b/.test(await chips.first().getAttribute('class')) && !/\bon\b/.test(await chips.nth(1).getAttribute('class')), 'конструктор: раздел включается с первым действием («Читать»)');
+  await chips.nth(1).click(); await chips.nth(1).click();
+  ok(!/\bon\b/.test(await chips.nth(1).getAttribute('class')) && await mod('Заметки').locator('.g-mod-t span').textContent() === '1 из 2', 'чипы действий включаются и выключаются кликом');
+  await mod('Терминал').locator('.g-chip').first().click();
+  await page.locator('.sheet .g-risk-box', { hasText: 'SSH к твоим сохранённым хостам' }).waitFor();
+  ok(true, 'опасное право — предупреждение прямо в редакторе');
+  await page.locator('.sheet .g-mods').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+  await shot('g9-constructor');
+  await page.locator('.sheet .g-risk-box').scrollIntoViewIfNeeded();
+  await shot('g9b-constructor');
+  await mod('Терминал').locator('.g-mod-head').click();
+  ok(await page.locator('.sheet .g-risk-box').count() === 0, 'выключил — предупреждение ушло');
+  await page.locator('.sheet').getByRole('button', { name: 'Сохранить' }).click();
+  await page.locator('.g-li', { hasText: 'Заметки (читать)' }).waitFor();
+  ok(true, 'в списке гостей видно выданные разделы');
+  await gp.goto(BASE + '/#/m/notes');
+  await gp.reload();
+  await gp.locator('.side-nav .nav-item', { hasText: 'Заметки' }).waitFor();
+  ok(await gp.locator('.side-nav .nav-item').count() === 2 && new URL(gp.url()).hash.startsWith('#/m/notes'), 'гость: «Заметки» в меню и открываются');
+  const r403 = await gp.evaluate(() => fetch('/api/notes', { method: 'POST', headers: { 'x-ws': '1', 'content-type': 'application/json' }, body: '{"title":"x"}' }).then((r) => r.status));
+  ok(r403 === 403, 'гость: создать заметку сервер не даёт (403)');
+  await gp.goto(BASE + '/#/m/vault');
+  await gp.waitForTimeout(600);
+  ok(!new URL(gp.url()).hash.includes('vault') || await gp.locator('.vault').count() === 0, 'невключённые разделы — так и закрыты');
   // отключение
   await page.locator('.g-li', { hasText: 'vasya' }).getByRole('button', { name: 'Действия с vasya' }).click();
   await page.locator('.menu').getByText('Отключить').click();

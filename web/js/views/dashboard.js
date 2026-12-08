@@ -30,7 +30,7 @@
       h('button.btn.hide-phone', { type: 'button', onclick: () => W.palette() }, icon('search'), 'Найти или выполнить', W.isPhone() ? null : h('kbd', 'Ctrl K'))));
 
     /* --- ИИ: спросить или поручить прямо с главной --- */
-    if (W.ai) {
+    if (W.ai && !W.isGuest()) {
       const q = h('input.ai-home-in', { placeholder: 'Спроси или поручи ИИ: «что у меня сегодня?», «создай заметку…», «почему тормозит сервер?»', 'aria-label': 'Вопрос ИИ', enterkeyhint: 'send' });
       const ask = (t) => { t = (t || q.value).trim(); if (!t) { q.focus(); return; } q.value = ''; W.ai.drawer({ fresh: true, send: true, prompt: t, context: null }); };
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ask(); } });
@@ -42,7 +42,7 @@
     /* --- сервер --- */
     const hostLine = h('span.ellipsis');
     const chkBadge = h('a.badge', { href: '#/m/monitor/checks', hidden: true });
-    api.get('monitor/status').then((st) => {
+    if (W.can('monitor', 'view')) api.get('monitor/status').then((st) => {
       const c = st.checks;
       chkBadge.hidden = false;
       if (!c.total) { chkBadge.textContent = '+ проверка сайта'; chkBadge.href = '#/m/monitor/checks'; return; }
@@ -50,7 +50,7 @@
       chkBadge.textContent = c.down ? 'упало: ' + c.down + ' из ' + c.total : 'проверки: ' + c.up + '/' + (c.total - c.paused) + ' ✓';
     }).catch(() => {});
     page.appendChild(h('div.section-title', 'Сервер'));
-    const head = h('div.card-head', h('div.card-title', h('span.dot'), hostLine), h('div.spacer'), chkBadge, h('a.btn.ghost.sm.hide-m', { href: '#/m/monitor' }, 'Мониторинг', icon('right')));
+    const head = h('div.card-head', h('div.card-title', h('span.dot'), hostLine), h('div.spacer'), chkBadge, W.sees('monitor') ? h('a.btn.ghost.sm.hide-m', { href: '#/m/monitor' }, 'Мониторинг', icon('right')) : null);
     const cpu = metricCard('cpu', 'Процессор');
     const mem = metricCard('memory', 'Память');
     const disk = metricCard('disk', 'Диск');
@@ -89,12 +89,13 @@
     load();
     timer = setInterval(() => { if (!document.hidden) load(); }, 5000);
 
-    /* --- безопасность и Telegram --- */
-    page.appendChild(h('div.section-title', 'Безопасность'));
+    /* --- безопасность и Telegram (только владельцу) --- */
+    const own = !W.isGuest();
+    if (own) page.appendChild(h('div.section-title', 'Безопасность'));
     const secList = h('div.list');
     const sessCount = h('b', '—');
     const tgBody = h('div');
-    page.appendChild(h('div.grid.g3.stack-m',
+    if (own) page.appendChild(h('div.grid.g3.stack-m',
       h('div.glass.card.span2', h('div.card-head', h('div.card-title', icon('clock'), 'Последние события'), h('div.spacer'), h('a.btn.ghost.sm', { href: '#/settings/security' }, 'Журнал', icon('right'))), secList),
       h('div.grid', { style: { gap: '16px', alignContent: 'start' } },
         h('div.glass.card', h('div.card-head', h('div.card-title', icon('shieldCheck'), 'Вход')),
@@ -104,7 +105,7 @@
         h('div.glass.card', h('div.card-head', h('div.card-title', icon('send'), 'Telegram')), tgBody))));
 
     const EV = { login: ['Вход', 'logout'], setup: ['Workspace настроен', 'sparkles'], 'password-changed': ['Пароль изменён', 'key'], 'recovery-used': ['Вход по коду восстановления', 'alert'], 'recovery-regenerated': ['Новые коды восстановления', 'refresh'], 'session-revoked': ['Сессия закрыта', 'x'], 'telegram-chats': ['Изменены чаты Telegram', 'send'], 'check-created': ['Добавлена проверка', 'plus'], 'check-deleted': ['Удалена проверка', 'trash'], 'service-restart': ['Перезапуск сервиса', 'zap'], 'monitor-settings': ['Изменены правила мониторинга', 'settings'], 'telegram-stranger': ['Чужой написал боту', 'user'] };
-    api.get('me/events').then((r) => {
+    if (own) api.get('me/events').then((r) => {
       W.clear(secList);
       const list = r.events.slice(0, 6);
       if (!list.length) secList.append(h('p.muted.small', 'Пока пусто'));
@@ -115,8 +116,8 @@
           h('div.li-side', W.ago(e.ts))));
       });
     }).catch(() => {});
-    api.get('me/sessions').then((r) => { sessCount.textContent = r.sessions.length; }).catch(() => {});
-    api.get('settings/telegram').then((r) => {
+    if (own) api.get('me/sessions').then((r) => { sessCount.textContent = r.sessions.length; }).catch(() => {});
+    if (own) api.get('settings/telegram').then((r) => {
       const ok = r.ready && r.chats.length;
       tgBody.append(h('div.list',
         h('div.li', h('div.li-ic' + (r.ready ? '.ok' : ''), icon(r.ready ? 'check' : 'info')), h('div.li-main', h('b', r.ready ? (r.bot && r.bot.username ? '@' + r.bot.username : 'Бот подключён') : 'Бот не подключён'), h('span', r.ready ? (r.bot && r.bot.error ? r.bot.error : 'Токен задан в конфиге') : 'Впиши TELEGRAM_BOT_TOKEN в конфиг'))),
@@ -125,7 +126,7 @@
 
     /* --- модули --- */
     page.appendChild(h('div.section-title', 'Модули'));
-    page.appendChild(h('div.tiles', W.MODULES.filter((m) => m.id !== 'home' && m.id !== 'settings').map((m) =>
+    page.appendChild(h('div.tiles', W.MODULES.filter((m) => m.id !== 'home' && m.id !== 'settings' && W.sees(m.id)).map((m) =>
       h('a.tile.glass', { href: W.modHash(m) },
         h('div.tile-ic', icon(m.icon)),
         m.ready ? h('span.badge.ok', 'готово') : h('span.badge', 'этап ' + m.stage),

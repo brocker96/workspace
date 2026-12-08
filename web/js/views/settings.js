@@ -182,6 +182,55 @@
     box.value = () => Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, [...v]]));
     return box;
   }
+  /* конструктор: разделы и действия в них; опасные права — с пояснением */
+  const RISK = {
+    'files.view': 'видно всё хранилище, включая твои личные файлы',
+    'files.edit': 'может менять и удалять любые файлы хранилища',
+    'files.hosts': 'может открывать твои SFTP-подключения к другим серверам',
+    'code.edit': 'может менять файлы проектов (и всё хранилище)',
+    'code.run': 'запускает любые команды на сервере от пользователя раннера',
+    'terminal.use': 'SSH к твоим сохранённым хостам — по сути полный доступ к ним',
+    'monitor.manage': 'может перезапускать сервисы через проверки',
+    'servers.manage': 'видит переменные окружения и токены всех серверов, создаёт и удаляет их',
+    'vpn.admin': 'видит и меняет все устройства VPN, включая твои',
+    'mail.admin': 'читает все ящики, включая твои',
+  };
+  function permsEditor(modules, perms) {
+    const cur = {}; for (const [k, v] of Object.entries(perms || {})) cur[k] = new Set(v);
+    const box = h('div.g-mods');
+    const risk = h('div.g-risk');
+    const paintRisk = () => {
+      const list = Object.entries(cur).flatMap(([m, set]) => [...set].map((a) => RISK[m + '.' + a] ? [modules[m].label + ': ' + modules[m].acts[a], RISK[m + '.' + a]] : null)).filter(Boolean);
+      risk.replaceChildren(...(list.length ? [h('div.g-risk-box', h('b', icon('alert'), 'Осторожно: эти права дают доступ к твоим данным'), h('ul', list.map(([t, d]) => h('li', h('b', t), ' — ', d))))] : []));
+    };
+    const paint = () => {
+      box.replaceChildren(...Object.entries(modules).map(([id, m]) => {
+        const on = !!cur[id], acts = Object.keys(m.acts), mod = W.mod(id);
+        const all = h('input', { type: 'checkbox', checked: on, 'aria-label': m.label, onchange: (e) => { if (e.target.checked) cur[id] = new Set([acts[0]]); else delete cur[id]; paint(); } });
+        const toggle = (a) => {
+          if (!cur[id]) cur[id] = new Set();
+          if (cur[id].has(a)) cur[id].delete(a); else cur[id].add(a);
+          if (!cur[id].size) delete cur[id];
+          paint();
+        };
+        return h('div.g-mod' + (on ? '.on' : ''),
+          h('label.g-mod-head', h('div.li-ic' + (on ? '.ok' : ''), icon(mod ? mod.icon : 'grid')),
+            h('div.g-mod-t', h('b', m.label), h('span', on ? cur[id].size + ' из ' + acts.length : 'выключено')),
+            h('span.switch', all, h('i'))),
+          h('div.g-chips', acts.map((a) => {
+            const sel = on && cur[id].has(a), risky = RISK[id + '.' + a];
+            return h('button.g-chip' + (sel ? '.on' : '') + (risky ? '.risk' : ''), { type: 'button', title: risky || '', 'aria-pressed': String(sel), onclick: () => toggle(a) },
+              icon(sel ? 'check' : 'plus'), h('span', m.acts[a]));
+          })));
+      }));
+      paintRisk();
+    };
+    paint();
+    const wrap = h('div', box, risk);
+    wrap.value = () => Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, [...v]]));
+    return wrap;
+  }
+  const permsSummary = (modules, perms) => Object.entries(perms || {}).map(([m, acts]) => modules[m] ? modules[m].label + (Object.keys(modules[m].acts).length > 1 ? ' (' + acts.map((a) => modules[m].acts[a].split(/[,:(]/)[0].toLowerCase()).join(', ') + ')' : '') : null).filter(Boolean);
   /** VPN гостя: включён ли, сколько устройств, лимит в месяц для каждого нового устройства */
   function vpnEditor(v) {
     v = v || { max: 0, limit: 0 };
@@ -206,35 +255,39 @@
   }
   function guests() {
     const list = h('div.list');
-    let servers = [], gateOn = false;
+    let servers = [], gateOn = false, modules = {};
     const gateBox = (on) => { const cb = h('input', { type: 'checkbox', checked: on }); const el = h('label.check.g-gate', cb, h('span', 'Выдать пропуск в панель (WireGuard) — гость получит его, когда примет приглашение')); el.value = () => cb.checked; return el; };
     const add = h('button.btn.primary', { type: 'button', onclick: () => {
       const user = h('input.input', { placeholder: 'например, vasya', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', maxlength: 32 });
       const note = h('input.input', { placeholder: 'кто это — видишь только ты', maxlength: 100 });
       const acc = accessEditor(servers, {});
+      const pe = permsEditor(modules, {});
       const vpn = vpnEditor(null);
       const gate = gateBox(gateOn);
-      W.sheet({ title: 'Пригласить гостя', wide: true, body: [h('div.mc-grid', h('label.field', h('span', 'Логин гостя'), user), h('label.field', h('span', 'Заметка'), note)), h('h4.g-h', 'Доступ к серверам'), acc, h('h4.g-h', 'VPN'), vpn,
+      W.sheet({ title: 'Пригласить гостя', wide: true, body: [h('div.mc-grid', h('label.field', h('span', 'Логин гостя'), user), h('label.field', h('span', 'Заметка'), note)),
+        h('h4.g-h', 'Разделы и права'), h('p.muted.small', 'Включай разделы, которые гость увидит в меню, и что ему в них можно. Всё выключенное — закрыто, в том числе на сервере.'), pe,
+        h('h4.g-h', 'Доступ к отдельным серверам'), acc, h('h4.g-h', 'VPN'), vpn,
         h('h4.g-h', 'Пропуск'), gate, gateOn ? h('p.muted.small', 'Шлюз включён: без пропуска гость сможет только принять приглашение, а войти — нет.') : null],
         actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Создать ссылку', kind: 'primary', icon: 'link', onClick: async (close) => {
-          try { const r = await api.post('guests', { username: user.value.trim(), note: note.value, access: acc.value(), vpn: vpn.value(), gate: gate.value() }); close(); load(); linkSheet(r); }
+          try { const r = await api.post('guests', { username: user.value.trim(), note: note.value, perms: pe.value(), access: acc.value(), vpn: vpn.value(), gate: gate.value() }); close(); load(); linkSheet(r); }
           catch (e) { W.toast(e.message, 'bad'); }
         } }] });
       setTimeout(() => user.focus(), 50);
     } }, icon('plus'), 'Пригласить');
     function edit(g) {
       const acc = accessEditor(servers, g.access);
+      const pe = permsEditor(modules, g.perms);
       const vpn = vpnEditor(g.vpn);
       const gate = g.state === 'active' ? null : gateBox(g.gate);
-      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы. Такие серверы работают в песочнице: видят только свою папку, а не твои файлы, другие серверы и сам Workspace.'), h('h4.g-h', 'VPN'), vpn,
+      W.sheet({ title: 'Права: ' + g.username, wide: true, body: [h('h4.g-h', 'Разделы и права'), pe, h('h4.g-h', 'Доступ к отдельным серверам'), acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы. Такие серверы работают в песочнице: видят только свою папку, а не твои файлы, другие серверы и сам Workspace.'), h('h4.g-h', 'VPN'), vpn,
         h('h4.g-h', 'Пропуск'), gate || h('p.muted.small', 'Пропусков у гостя: ' + (g.passes || 0) + '. Выдать новый или отключить — в «Настройки → Доступ».')],
         actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', icon: 'check', onClick: async (close) => {
-          try { await api.put('guests/' + g.id, { access: acc.value(), vpn: vpn.value(), ...(gate ? { gate: gate.value() } : {}) }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }
+          try { await api.put('guests/' + g.id, { perms: pe.value(), access: acc.value(), vpn: vpn.value(), ...(gate ? { gate: gate.value() } : {}) }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }
         } }] });
     }
     function menu(anchor, g) {
       W.menu(anchor, [
-        { icon: 'server', label: 'Доступ к серверам', onClick: () => edit(g) },
+        { icon: 'shieldCheck', label: 'Права и разделы', onClick: () => edit(g) },
         { icon: 'link', label: g.state === 'active' ? 'Сбросить вход (новая ссылка)' : 'Новая ссылка-приглашение', onClick: async () => {
           if (g.state === 'active' && !(await W.confirm('Сбросить вход для ' + g.username + '?', 'Пароль и 2FA гостя перестанут работать, все его сессии закроются. Он задаст новые по ссылке.', 'Сбросить', true))) return;
           try { const r = await api.post('guests/' + g.id + '/invite'); load(); linkSheet(r); } catch (e) { W.toast(e.message, 'bad'); }
@@ -248,26 +301,26 @@
     async function load() {
       try {
         const [gr, sr, gt] = await Promise.all([api.get('guests'), api.get('servers'), api.get('gate').catch(() => null)]);
-        servers = sr.servers; gateOn = !!(gt && gt.enabled);
+        servers = sr.servers; gateOn = !!(gt && gt.enabled); modules = gr.modules || {};
         const names = Object.fromEntries(servers.map((s) => [s.id, s.name]));
         W.clear(list);
-        if (!gr.guests.length) list.append(h('p.muted.small', 'Гостей нет. Пригласи друга — он увидит только выданные серверы.'));
+        if (!gr.guests.length) list.append(h('p.muted.small', 'Гостей нет. Пригласи — и включи ему только нужные разделы.'));
         gr.guests.forEach((g) => {
           const [st, cls] = STATE_LABEL[g.state] || [g.state, ''];
           const acc = Object.entries(g.access).map(([sid, p]) => (names[sid] || '#' + sid) + (p.length ? ' — ' + p.map((x) => PERM_LABEL[x][0].toLowerCase()).join(', ') : ' — только смотреть'));
           list.append(h('div.li.g-li',
             h('div.li-ic' + (cls === 'ok' ? '.ok' : cls === 'bad' ? '.bad' : ''), icon('user')),
             h('div.li-main', h('b', g.username, g.note ? h('span.faint', ' · ' + g.note) : null, h('span.badge.' + cls, { style: { marginLeft: '8px', display: 'inline-flex' } }, st)),
-              h('span', (acc.length ? acc.join(' · ') : 'Нет доступа ни к одному серверу') + (g.vpn && g.vpn.max ? ' · VPN: ' + g.vpn.devices + ' из ' + g.vpn.max + ' устройств' : '') + (g.passes ? ' · пропусков: ' + g.passes : g.gate ? ' · пропуск — при принятии' : '')),
+              h('span', ([...permsSummary(modules, g.perms), ...acc].join(' · ') || 'Только свой аккаунт — ни одного раздела') + (g.vpn && g.vpn.max ? ' · VPN: ' + g.vpn.devices + ' из ' + g.vpn.max + ' устройств' : '') + (g.passes ? ' · пропусков: ' + g.passes : g.gate ? ' · пропуск — при принятии' : '')),
               h('span.faint', g.seen ? 'был ' + W.ago(g.seen) : g.inviteExp ? 'ссылка до ' + new Date(g.inviteExp).toLocaleDateString('ru-RU') : 'ещё не входил')),
-            h('div.li-side.keep', h('button.btn.sm', { type: 'button', onclick: () => edit(g) }, icon('server'), h('span.hide-phone', 'Доступ')),
+            h('div.li-side.keep', h('button.btn.sm', { type: 'button', onclick: () => edit(g) }, icon('shieldCheck'), h('span.hide-phone', 'Права')),
               h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Действия с ' + g.username, onclick: (e) => menu(e.currentTarget, g) }, icon('more')))));
         });
       } catch (e) { W.toast(e.message, 'bad'); }
     }
     load();
     return [
-      card('Гости', 'user', 'Отдельные аккаунты для друзей: свой пароль и 2FA, видят только выданные серверы. Терминал, файлы, пароли, мониторинг и настройки им закрыты.', list, h('div.row', { style: { marginTop: '12px' } }, add)),
+      card('Гости', 'user', 'Отдельные аккаунты — для друга, поддержки, коллеги: свой пароль и 2FA, а разделы и права ты включаешь сам. Без прав гость видит только свой аккаунт. Гости, настройки ИИ, Telegram, шлюз и журнал — всегда только твои.', list, h('div.row', { style: { marginTop: '12px' } }, add)),
       card('Права на сервер', 'shieldCheck', null, h('div.list', Object.entries(PERM_LABEL).map(([k, [t, d]]) => h('div.li', h('div.li-ic', icon({ console: 'terminal', power: 'play', files: 'folder', db: 'database' }[k])), h('div.li-main', h('b', t), h('span', d)))))),
     ];
   }

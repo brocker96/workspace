@@ -6,15 +6,18 @@ import { logEvent } from '../lib/db.js';
 import { guardUpgrade } from './term.js';
 import { rejectUpgrade } from '../lib/ws.js';
 import { pipeJob } from './code.js';
-import { isGuest, accessOf, guestConsole } from '../lib/access.js';
+import { isGuest, scoped, serverPerms, seesServer, guestConsole } from '../lib/access.js';
+
+/** гость с правом «Серверы — создавать и настраивать» видит всё, как владелец */
+const limited = (u) => scoped(u, 'servers', 'manage');
 
 const id = (ctx) => +ctx.params.id;
 const who = (ctx) => (isGuest(ctx.user) ? ' — гость ' + ctx.user.username : '');
 const act = (fn, kind) => async (ctx) => { const r = await fn(id(ctx)); logEvent('server-' + kind, { ip: ctx.ip, ua: ctx.ua, detail: (V.get(id(ctx)) || {}).name + who(ctx) }); return r; };
 /** что видит гость: без переменных окружения и команд; пароль Redis — только с правом db; plus права */
 function forGuest(ctx, s) {
-  if (!isGuest(ctx.user)) return { ...s, access: null };
-  const perms = [...(accessOf(ctx.user.user_id).get(s.id) || [])];
+  if (!limited(ctx.user)) return { ...s, access: null };
+  const perms = [...serverPerms(ctx.user, s.id)];
   const cfg = { ...s.cfg };
   for (const k of ['env', 'cmd', 'args', 'jvm', 'stopCmd']) delete cfg[k];
   if (!perms.includes('db')) delete cfg.password;
@@ -24,8 +27,8 @@ function forGuest(ctx, s) {
 export function registerServers(r) {
   r.get('/api/servers', async (ctx) => {
     const all = await V.list();
-    const mine = isGuest(ctx.user) ? all.filter((s) => accessOf(ctx.user.user_id).has(s.id)) : all;
-    return { servers: mine.map((s) => forGuest(ctx, s)), firewall: isGuest(ctx.user) ? null : V.firewall(), ram: os.totalmem(), cores: os.cpus().length, guest: isGuest(ctx.user) };
+    const mine = all.filter((s) => seesServer(ctx.user, s.id));
+    return { servers: mine.map((s) => forGuest(ctx, s)), firewall: limited(ctx.user) ? null : V.firewall(), ram: os.totalmem(), cores: os.cpus().length, guest: limited(ctx.user) };
   });
   r.get('/api/servers/meta', () => ({ kinds: V.KINDS, java: V.javaList(), ram: os.totalmem(), firewall: V.firewall(), dbs: V.dbAvailable() }));
   r.get('/api/servers/versions', async (ctx) => ({ versions: await V.versions(ctx.query.get('kind')) }));

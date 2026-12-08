@@ -12,7 +12,7 @@
     const search = h('input.input.sm', { placeholder: 'Поиск по чатам…', 'aria-label': 'Поиск по чатам', autocomplete: 'off' });
     const list = h('div.ai-list');
     const side = h('aside.ai-side.glass', h('div.ai-side-top', h('button.btn.primary.sm.grow', { type: 'button', onclick: () => select(null) }, icon('plus'), 'Новый чат'),
-      h('button.icon-btn.sm', { type: 'button', title: 'Ключи и настройки ИИ', 'aria-label': 'Настройки ИИ', onclick: () => W.aiSettings() }, icon('settings'))), search, list);
+      W.isGuest() ? null : h('button.icon-btn.sm', { type: 'button', title: 'Ключи и настройки ИИ', 'aria-label': 'Настройки ИИ', onclick: () => W.aiSettings() }, icon('settings'))), search, list);
     let activeId = sub ? +sub : null;
     const panel = A.panel({ module: '', onChat: (c) => { activeId = c ? c.id : null; setHash(); if (c) { const i = C.chats.findIndex((x) => x.id === c.id); const v = { ...c }; delete v.messages; if (i >= 0) C.chats[i] = { ...C.chats[i], ...v }; else C.chats.unshift(v); } paintList(); } });
     const main = h('section.ai-main.glass', panel.el);
@@ -94,6 +94,7 @@
   /* ---------- настройки ---------- */
   const EFFORT = [['', 'По умолчанию'], ['low', 'Быстро'], ['medium', 'Средне'], ['high', 'Глубоко'], ['xhigh', 'Очень глубоко'], ['max', 'Максимум']];
   W.aiSettings = async function () {
+    if (W.isGuest()) { W.toast('Ключи и модели ИИ настраивает владелец', 'bad'); return; }
     let S;
     try { S = await A.load(true); } catch (e) { W.toast(e.message, 'bad'); return; }
     const body = h('div.ai-set');

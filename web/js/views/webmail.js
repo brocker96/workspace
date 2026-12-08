@@ -30,11 +30,11 @@
   const b64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(file); });
 
   // гостю «Управление» не показываем — у него только свои ящики
-  W.mailTabs = (cur) => W.isGuest() ? null : h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
+  W.mailTabs = (cur) => W.limited('mail', 'admin') ? null : h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
     h('button' + (cur === 'admin' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), 'Управление'));
 
   W.modViews.mail = function (sub) {
-    const guest = W.isGuest();
+    const guest = W.limited('mail', 'admin');
     if (sub === 'admin' && !guest) return W.mailAdmin();
     const page = h('div.page.wm-page');
     const S = { boxes: [], box: null, folders: [], folder: 'INBOX', list: null, page: 1, q: '', unread: false, open: null, msg: null, images: false };
@@ -188,7 +188,7 @@
         ...(atts ? [atts] : []), body);
     }
     /* ---------- ИИ: пересказ, ответ, задачи из письма ---------- */
-    const aiOn = () => W.ai && !W.isGuest();
+    const aiOn = () => W.ai && W.can('ai', 'chat');
     const msgText = (m) => 'От: ' + (m.from[0] ? fullAddr(m.from[0]) : '') + '\nКому: ' + m.to.map(fullAddr).join(', ') + '\nДата: ' + long(m.date) + '\nТема: ' + (m.subject || '') + '\n\n' + (m.text || '(письмо только в HTML)').slice(0, 40000);
     function aiRead(m) {
       if (!aiOn()) return null;

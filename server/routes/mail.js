@@ -1,11 +1,15 @@
 // Почта: домены, ящики, пересылки, DNS-записи — только владельцу. Веб-почта — владельцу и гостям,
 // которым владелец отдал ящик (гость видит только свои ящики; белый список маршрутов — в access.js).
 import { fail } from '../lib/http.js';
-import { isGuest } from '../lib/access.js';
+import { isGuest as anyGuest, scoped } from '../lib/access.js';
+
+/** гость без права «Почта — управление» видит только свои ящики */
+const isGuest = (u) => scoped(u, 'mail', 'admin');
 import * as M from '../lib/mail.js';
 import * as WM from '../lib/webmail.js';
 
-const owner = (ctx) => { if (isGuest(ctx.user)) fail(403, 'Только для владельца', 'forbidden'); };
+const owner = (ctx) => { if (isGuest(ctx.user)) fail(403, 'Нет прав: управление почтой', 'forbidden'); };
+const realOwner = (ctx) => { if (anyGuest(ctx.user)) fail(403, 'Только для владельца', 'forbidden'); };
 const meta = (ctx) => ({ ip: ctx.ip, ua: ctx.ua });
 
 export function registerMail(r) {
@@ -37,7 +41,7 @@ export function registerMail(r) {
     const list = guest ? M.guestBoxes(ctx.user.user_id) : M.overview().mailboxes;
     // уведомления в Telegram идут владельцу — гостю переключатель не показываем
     return { enabled: M.enabled(), guest, client: M.clientSettings(), boxes: list.map((b) => ({ id: b.id, addr: b.addr, display: b.display, name: b.name, active: b.active,
-      quota_mb: b.quota_mb, used: b.used, guest: b.guest || null, notify: guest ? null : on.has(b.id) })) };
+      quota_mb: b.quota_mb, used: b.used, guest: b.guest || null, notify: anyGuest(ctx.user) ? null : on.has(b.id) })) };
   });
   r.get('/api/mail/web/:box/folders', async (ctx) => ({ folders: await WM.folders(box(ctx)) }));
   r.get('/api/mail/web/:box/messages', async (ctx) => WM.messages(box(ctx), { folder: folder(ctx), page: ctx.query.get('page'), q: ctx.query.get('q'), unread: ctx.query.get('unread') === '1' }));
@@ -54,5 +58,5 @@ export function registerMail(r) {
   r.post('/api/mail/web/:box/send', async (ctx) => WM.send(box(ctx), ctx.body), BIG);
   r.post('/api/mail/web/:box/draft', async (ctx) => WM.saveDraft(box(ctx), ctx.body), BIG);
   r.get('/api/mail/web/:box/draft/:uid', async (ctx) => WM.draft(box(ctx), uid(ctx)));
-  r.put('/api/mail/web/:box/notify', (ctx) => { owner(ctx); box(ctx); WM.setNotify(ctx.params.box, !!ctx.body.on); return { ok: true }; });
+  r.put('/api/mail/web/:box/notify', (ctx) => { realOwner(ctx); box(ctx); WM.setNotify(ctx.params.box, !!ctx.body.on); return { ok: true }; });
 }

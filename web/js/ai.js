@@ -107,13 +107,15 @@
 
   /* ---------- чат-панель ---------- */
   A.panel = function ({ compact = false, module = '', onChat = () => {}, context = null } = {}) {
-    const S = { chat: null, busy: false, ac: null, provider: '', model: '', tools: true, ctxOn: !!context, live: null };
+    const S = { chat: null, busy: false, ac: null, provider: '', model: '', tools: !W.isGuest(), ctxOn: !!context, live: null };
     const head = h('div.ai-head');
     const msgs = h('div.ai-msgs', { role: 'log', 'aria-live': 'polite' });
     const input = h('textarea.ai-in', { rows: 1, placeholder: compact ? 'Спроси или поручи что-нибудь…' : 'Напиши, что сделать: создать, найти, починить, объяснить…', 'aria-label': 'Сообщение' });
     const modelBtn = h('button.ai-model', { type: 'button', title: 'Модель для этого чата', onclick: async () => { const r = await A.pickModel(S); if (r) await setModel(r.provider, r.model); } });
     const toolsBtn = h('button.icon-btn.sm.ai-tools-tg', { type: 'button', onclick: () => { S.tools = !S.tools; paintBar(); W.toast(S.tools ? 'Агент может действовать в разделах' : 'Только разговор — без действий'); } }, icon('zap'));
     const moodBtn = h('button.icon-btn.sm.ai-mood', { type: 'button', onclick: async () => { if (!S.model) return; await A.personaSheet(S.model); paintBar(); } }, icon('user'));
+    // гостю: только разговор — ни действий агента, ни характера модели (это настройки владельца)
+    if (W.isGuest()) { toolsBtn.hidden = true; moodBtn.hidden = true; }
     const ctxChip = h('button.ai-ctx', { type: 'button', hidden: true, onclick: () => { S.ctxOn = !S.ctxOn; paintBar(); } });
     const sendBtn = h('button.ai-send', { type: 'button', 'aria-label': 'Отправить', onclick: () => submit() }, icon('send'));
     const chipsRow = h('div.ai-chips');
@@ -390,7 +392,7 @@
   const curMod = () => { const p = location.hash.replace(/^#\/?/, '').split('?')[0].split('/'); return p[0] === 'm' ? p[1] : p[0] || 'home'; };
   const ctxOfScreen = () => { const f = W.aiCtx[curMod()]; try { return f ? f() : null; } catch { return null; } };
   A.drawer = function ({ prompt, send, context, fresh } = {}) {
-    if (!W.user || W.isGuest()) return;
+    if (!W.user || !W.can('ai', 'chat')) return;
     if (!drawer) {
       const panel = A.panel({ compact: true, module: curMod(), context: () => drawer && drawer.ctx, onChat: (c) => { try { localStorage.setItem('ws:ai-drawer', c ? String(c.id) : ''); } catch { /* */ } } });
       const close = () => { drawer.el.classList.remove('open'); setTimeout(() => { if (drawer && !drawer.el.classList.contains('open')) drawer.el.hidden = true; }, 250); };
@@ -429,7 +431,7 @@
     ];
   };
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'j') { if (!W.user || W.isGuest()) return; e.preventDefault(); A.drawerToggle(); }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'j') { if (!W.user || !W.can('ai', 'chat')) return; e.preventDefault(); A.drawerToggle(); }
   });
   addEventListener('hashchange', () => { if (drawer && !drawer.el.hidden) { drawer.ctx = ctxOfScreen(); drawer.panel.setContext(drawer.ctx); } });
 

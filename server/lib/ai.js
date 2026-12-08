@@ -111,21 +111,29 @@ export async function checkProvider(id) {
   return { models: list };
 }
 
+/** гостю: только какие модели можно выбрать — без пожеланий, характеров, инструментов и адресов */
+export function guestSettings() {
+  const s = settings();
+  return { guest: true, provider: s.provider, model: s.model, providers: s.providers.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, kind: p.kind, on: true, hasKey: p.hasKey, noKey: p.noKey,
+    suggest: p.suggest, models: p.models, favorites: p.favorites })), modules: [], allModules: {}, tools: [], personas: {}, instructions: '', contexts: s.contexts, context: s.context };
+}
 /* ---------- чаты ---------- */
+// uid: null — чаты владельца (user_id IS NULL), число — чаты этого гостя; чужие для него «не существуют»
 const json = (v, d) => { try { return JSON.parse(v); } catch { return d; } };
 const chatRow = (id) => db.prepare('SELECT * FROM ai_chats WHERE id = ?').get(+id);
-function needChat(id) { const c = chatRow(id); if (!c) fail(404, 'Чата нет — возможно, его удалили'); return c; }
+function needChat(id, uid = null) { const c = chatRow(id); if (!c || (c.user_id ?? null) !== (uid ?? null)) fail(404, 'Чата нет — возможно, его удалили'); return c; }
+const whose = (uid) => (uid == null ? 'c.user_id IS NULL' : 'c.user_id = ' + (+uid));
 const chatView = (c) => ({ id: c.id, title: c.title || 'Новый чат', module: c.module, provider: c.provider, model: c.model, pinned: !!c.pinned, pending: json(c.pending, null), memory: c.memory || '', memoryUpto: c.memory_upto || 0, tokensIn: c.tokens_in, tokensOut: c.tokens_out, created: c.created, updated: c.updated });
-export function chats({ q = '' } = {}) {
+export function chats({ q = '', uid = null } = {}) {
   const like = '%' + String(q).trim() + '%';
-  const rows = q ? db.prepare('SELECT DISTINCT c.* FROM ai_chats c LEFT JOIN ai_messages m ON m.chat_id = c.id WHERE c.title LIKE ? OR m.content LIKE ? ORDER BY c.pinned DESC, c.updated DESC LIMIT 300').all(like, like)
-    : db.prepare('SELECT * FROM ai_chats ORDER BY pinned DESC, updated DESC LIMIT 300').all();
+  const rows = q ? db.prepare('SELECT DISTINCT c.* FROM ai_chats c LEFT JOIN ai_messages m ON m.chat_id = c.id WHERE ' + whose(uid) + ' AND (c.title LIKE ? OR m.content LIKE ?) ORDER BY c.pinned DESC, c.updated DESC LIMIT 300').all(like, like)
+    : db.prepare('SELECT * FROM ai_chats c WHERE ' + whose(uid) + ' ORDER BY pinned DESC, updated DESC LIMIT 300').all();
   return rows.map(chatView);
 }
-export function createChat(b = {}) {
+export function createChat(b = {}, uid = null) {
   const s = raw(), now = Date.now();
-  const id = db.prepare('INSERT INTO ai_chats (title, module, provider, model, created, updated) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(String(b.title || '').slice(0, 120), String(b.module || '').slice(0, 30), b.provider || s.provider || '', b.model || s.model || '', now, now).lastInsertRowid;
+  const id = db.prepare('INSERT INTO ai_chats (title, module, provider, model, created, updated, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(String(b.title || '').slice(0, 120), uid == null ? String(b.module || '').slice(0, 30) : '', b.provider || s.provider || '', b.model || s.model || '', now, now, uid ?? null).lastInsertRowid;
   return chatView(chatRow(id));
 }
 const msgView = (m) => ({ id: m.id, role: m.role, provider: m.provider, model: m.model, created: m.created, ...publicContent(m.role, json(m.content, {})) });
@@ -134,12 +142,12 @@ function publicContent(role, c) {
   if (role === 'tool') return { results: (c.results || []).map((r) => ({ ...r, result: short(r.result, 4000) })) };
   return { text: c.text || '', ctx: c.ctx || null };
 }
-export function getChat(id) {
-  const c = needChat(id);
+export function getChat(id, uid = null) {
+  const c = needChat(id, uid);
   return { ...chatView(c), messages: db.prepare('SELECT * FROM ai_messages WHERE chat_id = ? ORDER BY id').all(c.id).map(msgView) };
 }
-export function updateChat(id, b = {}) {
-  const c = needChat(id), f = {};
+export function updateChat(id, b = {}, uid = null) {
+  const c = needChat(id, uid), f = {};
   if (b.title !== undefined) f.title = String(b.title).replace(/\s+/g, ' ').trim().slice(0, 120);
   if (b.pinned !== undefined) f.pinned = b.pinned ? 1 : 0;
   if (b.provider !== undefined) { if (b.provider && !P.PROVIDERS[b.provider]) fail(400, 'Нет такого провайдера'); f.provider = b.provider; }
@@ -150,10 +158,10 @@ export function updateChat(id, b = {}) {
   db.prepare('UPDATE ai_chats SET ' + Object.keys(f).map((k) => k + ' = ?').join(', ') + ' WHERE id = ?').run(...Object.values(f), c.id);
   return chatView(chatRow(c.id));
 }
-export function removeChat(id) { needChat(id); db.prepare('DELETE FROM ai_chats WHERE id = ?').run(+id); return { ok: true }; }
+export function removeChat(id, uid = null) { needChat(id, uid); db.prepare('DELETE FROM ai_chats WHERE id = ?').run(+id); return { ok: true }; }
 /** удалить сообщения начиная с id (для «переспросить» и правки своего сообщения) */
-export function truncate(chatId, fromId) {
-  const c = needChat(chatId);
+export function truncate(chatId, fromId, uid = null) {
+  const c = needChat(chatId, uid);
   if (running.has(c.id)) fail(409, 'Чат ещё отвечает — останови его');
   db.prepare('DELETE FROM ai_messages WHERE chat_id = ? AND id >= ?').run(c.id, +fromId);
   db.prepare('UPDATE ai_chats SET pending = NULL, updated = ? WHERE id = ?').run(Date.now(), c.id);
@@ -206,13 +214,13 @@ async function compact(chatId, cr, model, { keep = 3, signal, force = false } = 
   db.prepare('UPDATE ai_chats SET memory = ?, memory_upto = ?, tokens_in = tokens_in + ?, tokens_out = tokens_out + ? WHERE id = ?').run(sum.slice(0, 30000), upto, r.usage.in, r.usage.out, chatId);
   return true;
 }
-export async function compactNow(chatId) {
-  const c = needChat(chatId);
+export async function compactNow(chatId, uid = null) {
+  const c = needChat(chatId, uid);
   if (running.has(c.id)) fail(409, 'Чат ещё отвечает');
   const s = raw(), prov = c.provider || s.provider, mdl = c.model || s.model;
   if (!prov || !mdl) fail(400, 'Выбери модель');
   await compact(c.id, creds(prov), mdl, { force: true }).catch((e) => fail(400, e.message || String(e)));
-  return getChat(c.id);
+  return getChat(c.id, uid);
 }
 /* ---------- долгая память ---------- */
 export const memoryList = () => db.prepare('SELECT id, text, chat_id chat, created, updated FROM ai_memory ORDER BY id DESC').all();
@@ -248,9 +256,18 @@ function systemPrompt(chat, modules, model) {
     persona(model) ? '\nТвой характер и манера общения (задал владелец для этой модели):\n' + persona(model) : '',
   ].filter(Boolean).join('\n');
 }
+/** системный текст для гостя: без памяти, пожеланий и характера владельца, без инструментов */
+function guestPrompt(chat) {
+  const when = new Date().toLocaleString('ru-RU', { timeZone: tz(), dateStyle: 'full', timeStyle: 'short' });
+  return [
+    'Ты — ИИ-помощник. Отвечай на языке собеседника (обычно по-русски), по делу, в markdown. Действий в системе у тебя нет — только разговор.',
+    'Сейчас: ' + when + ' (' + tz() + ').',
+    chat.memory ? '\n<сводка_начала_разговора>\n' + chat.memory + '\n</сводка_начала_разговора>' : '',
+  ].filter(Boolean).join('\n');
+}
 const running = new Map(); // chatId → AbortController
 export const isRunning = (id) => running.has(+id);
-export function stop(chatId) { const a = running.get(+chatId); if (a) a.abort(); return { ok: true }; }
+export function stop(chatId, uid) { if (uid !== undefined) needChat(chatId, uid); const a = running.get(+chatId); if (a) a.abort(); return { ok: true }; }
 
 /** выполнить вызовы: безопасные — сразу, опасные — в pending (если не разрешено заранее) */
 async function execCalls(calls, ctx, emit, allow = new Set(), deny = new Set()) {
@@ -278,7 +295,10 @@ async function execCalls(calls, ctx, emit, allow = new Set(), deny = new Set()) 
  * emit(event, data) — в поток клиента. Возвращает, когда модель закончила или ждёт «Разрешить».
  */
 export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, model, tools = true, decisions = null } = {}, emit = () => {}, reqCtx = {}) {
-  const chat = needChat(chatId);
+  const uid = reqCtx.guest ? reqCtx.userId : null;
+  const chat = needChat(chatId, uid);
+  // гость: только разговор — без действий в разделах, без памяти и пожеланий владельца
+  if (uid != null) { tools = false; decisions = null; }
   if (running.has(chat.id)) fail(409, 'Этот чат уже отвечает');
   const s = raw();
   const def = defaultModel();
@@ -308,20 +328,20 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
       addMsg(chat.id, 'user', { text: t, ...(uiCtx ? { ctx: short(uiCtx, 60000) } : {}) });
       if (!chat.title) { const title = t.replace(/\s+/g, ' ').slice(0, 60); db.prepare('UPDATE ai_chats SET title = ? WHERE id = ?').run(title, chat.id); emit('title', { title }); }
     }
-    const mods = (s.modules || []).filter((m) => MODULES[m]);
+    const mods = uid != null ? [] : (s.modules || []).filter((m) => MODULES[m]);
     const list = tools ? TOOLS.filter((t) => mods.includes(t.mod)).map((t) => ({ name: t.name, description: t.d, params: t.params })) : [];
     for (let step = 0; step < 30; step++) {
       emit('step', { step, provider: prov, model: mdl });
       // умная уборка: история не влезает в бюджет — модель сама сжимает раннюю часть в сводку
       const budget = (CONTEXTS[s.context] || CONTEXTS.medium).chars;
-      if (sizeOf(systemPrompt(chatRow(chat.id), mods, mdl), history(chat.id)) > budget) {
+      if (sizeOf((uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl)), history(chat.id)) > budget) {
         emit('notice', { message: 'Разговор длинный — сжимаю раннюю часть в сводку (переписка остаётся целиком)…' });
         try { if (await compact(chat.id, cr, mdl, { signal: ac.signal })) emit('compact', { upto: chatRow(chat.id).memory_upto }); }
         catch (e) { if (ac.signal.aborted) { emit('stopped', {}); return; } emit('notice', { message: 'Не получилось сжать: ' + e.message }); }
       }
       let r, part = '';
       try {
-        r = await P.stream(cr, { model: mdl, system: systemPrompt(chatRow(chat.id), mods, mdl), messages: history(chat.id), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks },
+        r = await P.stream(cr, { model: mdl, system: (uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl)), messages: history(chat.id), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks },
           { text: (d) => { part += d; emit('text', { d }); }, tool: (name) => emit('tool', { name }) }, ac.signal);
       } catch (e) {
         if (ac.signal.aborted) { if (part) addMsg(chat.id, 'assistant', { text: part, tools: [], stop: 'stopped' }, prov, mdl); emit('stopped', {}); return; }
@@ -364,13 +384,13 @@ function defaultModel() {
   const p = s.providers[id] || {};
   return { prov: id, mdl: (id === s.provider && s.model) || (p.favorites || [])[0] || P.PROVIDERS[id].suggest || (p.models || [])[0] || '' };
 }
-export async function quick({ prompt, text = '', provider, model, system } = {}, emit = () => {}, signal) {
+export async function quick({ prompt, text = '', provider, model, system } = {}, emit = () => {}, signal, guest = false) {
   const s = raw(), def = defaultModel();
   const prov = provider || def.prov, mdl = model || (provider ? '' : def.mdl);
   if (!prov || !mdl) fail(400, 'Сначала подключи ИИ: добавь ключ и выбери модель', 'nokey');
   if (!String(prompt || '').trim()) fail(400, 'Пустой запрос');
   const msg = String(prompt) + (text ? '\n\n<text>\n' + short(text, 150000) + '\n</text>' : '');
-  const per = persona(mdl);
+  const per = guest ? '' : persona(mdl);
   const sys = (system || 'Ты помощник в личном рабочем пространстве. Выполни просьбу над текстом и верни только результат — без вступлений и пояснений, если о них не просили. Сохраняй язык и разметку markdown исходного текста.') + (per ? '\n\nТвой характер и манера (задал владелец; на формат результата не влияет):\n' + per : '');
   const r = await P.stream(creds(prov), { model: mdl, system: sys, messages: [{ role: 'user', content: { text: msg } }], tools: [], effort: s.effort || undefined, fallbacks: s.fallbacks },
     { text: (d) => emit('text', { d }) }, signal);
