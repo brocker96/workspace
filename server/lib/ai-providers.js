@@ -97,13 +97,18 @@ function toAnthropic(messages) {
   }
   return merged;
 }
-function toOpenAI(system, messages) {
+// Gemini подписывает свои «мысли» перед вызовом инструмента (extra_content.google.thought_signature) и требует вернуть
+// подпись на следующем шаге. У вызовов из старой истории или от другой модели подписи нет — ставим метку пропуска проверки.
+const SKIP_SIG = { google: { thought_signature: 'skip_thought_signature_validator' } };
+function toOpenAI(system, messages, gemini = false) {
   const out = system ? [{ role: 'system', content: system }] : [];
   for (const m of messages) {
     const c = m.content;
     if (m.role === 'user') out.push({ role: 'user', content: c.text || '…' });
     else if (m.role === 'assistant') {
-      const tc = (c.tools || []).map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args || {}) } }));
+      const list = c.tools || [], signed = list.some((t) => t.extra);
+      const tc = list.map((t, i) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args || {}) },
+        ...(gemini && t.extra ? { extra_content: t.extra } : gemini && !signed && i === 0 ? { extra_content: SKIP_SIG } : {}) }));
       out.push({ role: 'assistant', content: c.text || (tc.length ? null : '…'), ...(tc.length ? { tool_calls: tc } : {}) });
     } else if (m.role === 'tool') for (const r of c.results) out.push({ role: 'tool', tool_call_id: r.id, content: asText(r.result).slice(0, 60000) });
   }
@@ -175,7 +180,7 @@ async function streamAnthropic(base, p, req, on, signal) {
 
 async function streamOpenAI(base, p, req, on, signal) {
   const body = {
-    model: req.model, stream: true, messages: toOpenAI(req.system, req.messages),
+    model: req.model, stream: true, messages: toOpenAI(req.system, req.messages, p.id === 'gemini' || /generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com/.test(base)),
     ...(req.tools && req.tools.length && !(PROVIDERS[p.id] || {}).noTools ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.params } })) } : {}),
   };
   const headers = { 'content-type': 'application/json' };
@@ -196,6 +201,7 @@ async function streamOpenAI(base, p, req, on, signal) {
       const i = t.index ?? calls.length;
       const c = calls[i] || (calls[i] = { id: '', name: '', json: '' });
       if (t.id) c.id = t.id;
+      if (t.extra_content && typeof t.extra_content === 'object' && !Array.isArray(t.extra_content) && JSON.stringify(t.extra_content).length < 64000) c.extra = t.extra_content;
       if (t.function && t.function.name) { c.name += t.function.name; if (on.tool) on.tool(c.name); }
       if (t.function && t.function.arguments) c.json += t.function.arguments;
     }
@@ -205,7 +211,7 @@ async function streamOpenAI(base, p, req, on, signal) {
     let args = {}, bad = false;
     try { args = c.json ? JSON.parse(c.json) : {}; } catch { bad = true; }
     if (!args || typeof args !== 'object' || Array.isArray(args)) { args = {}; bad = true; }
-    return { id: (c.id || 'call_' + Date.now().toString(36) + i).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64), name: c.name, args, ...(bad || stop === 'length' ? { bad: true } : {}) };
+    return { id: (c.id || 'call_' + Date.now().toString(36) + i).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64), name: c.name, args, ...(c.extra ? { extra: c.extra } : {}), ...(bad || stop === 'length' ? { bad: true } : {}) };
   });
   return { text, tools, stop: stop === 'tool_calls' ? 'tool_use' : stop === 'length' ? 'max_tokens' : stop, usage };
 }
