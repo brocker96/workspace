@@ -320,6 +320,7 @@
         h('button.icon-btn.sm', { type: 'button', title: 'Заблокировать (Alt+L)', 'aria-label': 'Заблокировать', onclick: () => { closeLauncher(); lock(); } }, icon('lock')),
         h('button.icon-btn.sm', { type: 'button', title: 'Выйти из рабочего стола', 'aria-label': 'Выйти из рабочего стола', onclick: () => { closeLauncher(); exit(); } }, icon('logout'))));
     D.launcher = { el: pop };
+    D.el.querySelector('.db-start').classList.add('on');
     D.el.append(pop);
     let items = [], sel = 0, progs = [];
     const base = () => [
@@ -359,7 +360,7 @@
     setTimeout(() => document.addEventListener('pointerdown', outsideLauncher, true), 0);
   }
   const outsideLauncher = (e) => { if (D.launcher && !D.launcher.el.contains(e.target) && !e.target.closest('.db-start')) closeLauncher(); };
-  function closeLauncher() { if (!D.launcher) return; D.launcher.el.remove(); D.launcher = null; document.removeEventListener('pointerdown', outsideLauncher, true); }
+  function closeLauncher() { if (!D.launcher) return; D.launcher.el.remove(); D.launcher = null; if (D.el) D.el.querySelector('.db-start').classList.remove('on'); document.removeEventListener('pointerdown', outsideLauncher, true); }
   /** окно, которое бывает одно (Магазин, Оформление): уже открыто — показать */
   function openSingle(app) {
     const w = D.wins.find((x) => x.app === app);
