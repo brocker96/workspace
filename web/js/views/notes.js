@@ -84,7 +84,7 @@
         h('nav.wm-folders.nt-folders', m.root ? item(f.kind === 'root', 'note', 'Без папки', m.root, () => setFilter({ kind: 'root' })) : null, ...folders,
           !folders.length ? h('p.nt-hint', 'Папок пока нет') : null),
         m.tags.length ? h('div.nt-sec', h('span', 'Теги')) : null,
-        m.tags.length ? h('div.nt-tags', m.tags.slice(0, 40).map((t) => h('button.nt-tag' + (f.kind === 'tag' && f.tag === t.tag ? '.on' : ''), { type: 'button', onclick: () => setFilter({ kind: 'tag', tag: t.tag }) }, '#' + t.tag, h('i', String(t.n))))) : null,
+        m.tags.length ? h('div.nt-tags', m.tags.slice(0, 40).map((t) => h('button.nt-tag' + (f.kind === 'tag' && f.tag === t.tag ? '.on' : ''), { type: 'button', onclick: () => setFilter({ kind: 'tag', tag: t.tag }), title: '#' + t.tag }, h('span', '#' + t.tag), h('i', String(t.n))))) : null,
         h('div.spacer'),
         h('nav.wm-folders',
           item(f.kind === 'trash', 'trash', 'Корзина', m.trash, () => setFilter({ kind: 'trash' })),

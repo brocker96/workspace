@@ -2462,3 +2462,70 @@ button.ln-tile:active { transform: scale(.99); }
   .gate-status > .s-row > .li-side { width: 100%; }
   .gate-status > .s-row > .li-side .btn { width: 100%; justify-content: center; }
 }
+
+/* ---------- визуальный аудит: правки вёрстки (телефоны и ПК) ---------- */
+/* сайдбар на невысоких экранах (ноутбук 1280×800): компактнее, и видно, что список прокручивается */
+.side-nav { min-height: 0; -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); padding-bottom: 14px; }
+@media (max-height: 900px) and (min-width: 821px) {
+  .side { padding-top: 12px; }
+  .side-top { padding-bottom: 10px; }
+  .side-search { height: 36px; margin-bottom: 8px; }
+  .nav-group { margin-bottom: 8px; }
+  .nav-item { height: 33px; }
+  .nav-label { padding-top: 2px; padding-bottom: 4px; }
+  .side-foot { padding: 7px 10px; }
+}
+/* инциденты: длинные заголовки, адреса и кнопки переносятся */
+.inc { grid-template-columns: auto minmax(0, 1fr) auto; }
+.inc > div:nth-child(2) { min-width: 0; }
+.inc b, .inc p { overflow-wrap: anywhere; }
+.inc .row { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .inc { grid-template-columns: auto minmax(0, 1fr); }
+  .inc .when { grid-column: 2; grid-row: 2; text-align: left; display: flex; gap: 8px; flex-wrap: wrap; }
+  .inc .when > * { display: inline; }
+  .inc > .inc-ic { grid-column: 1; grid-row: 1 / span 2; }
+  .inc > div:nth-child(2) { grid-column: 2; grid-row: 1; }
+}
+/* проверки: «Почему?» не обрезается */
+.chk-main em { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.chk-main em .chk-ai { margin-left: 0; flex: none; }
+/* ИИ: сообщения и поле ввода не шире панели */
+.ai-body, .ai-bar { grid-template-columns: minmax(0, 1fr); }
+.ai-md { min-width: 0; overflow-wrap: anywhere; }
+.ai-md .tbl, .ai-md pre { max-width: 100%; }
+.ai-box { min-width: 0; }
+.ai-box-row > .ai-model, .ai-box-row > .ai-ctx { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.ai-box-row > .ai-model > span, .ai-box-row > .ai-ctx > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-box-row > .icon-btn, .ai-box-row > .ai-send { flex: none; }
+.ai-box-row > .grow { flex: 1 1 0; min-width: 0; }
+/* пустой чат: подсказки уже в середине — внизу не дублируем */
+.ai-panel:has(.ai-empty) .ai-chips { display: none; }
+@media (max-width: 820px) {
+  .ai-empty { padding: 8px 4px; gap: 6px; }
+  .ai-empty .ai-orb { width: 48px; height: 48px; border-radius: 16px; }
+  .ai-empty h3 { font-size: 20px; }
+  .ai-panel.compact .ai-model { max-width: 46vw; }
+  .ai-ctx { max-width: 34vw; }
+}
+@media (max-width: 400px) { .ai-ctx > span { display: none; } .ai-ctx { padding: 0 9px; } }
+/* учёба: кнопки в шапке переносятся */
+.ln-head-b { flex-wrap: wrap; min-width: 0; }
+@media (max-width: 820px) { .ln-head-b .btn { flex: 1 1 auto; } }
+/* заметки: счётчик у тега не обрезается */
+.nt-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nt-tag i { flex: none; }
+/* задачи: кружок «выполнено» удобнее нажимать пальцем */
+@media (max-width: 820px) { .td-check { width: 24px; height: 24px; } .td-check.sm { width: 20px; height: 20px; } }
+@media (max-width: 820px) { .pal kbd { display: none; } }
+/* пустые состояния: большая иконка — только своя, не иконки на кнопках */
+.wm-empty .btn .ic { width: 16px; height: 16px; opacity: 1; }
+/* заметки: кнопки «Заметка / Сегодня» в узкой колонке переносятся; папка в строке не съедается тегами */
+.nt-new { display: flex; flex-wrap: wrap; }
+.nt-new .btn { flex: 1 1 auto; }
+.nt-row-meta > span { flex: none; max-width: 55%; }
+.nt-row-meta > i { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+/* переключатель — всегда блочный (span внутри .li-side.keep на телефоне сжимался в точку) */
+.switch { display: inline-block; vertical-align: middle; }
+/* ленты, которые листаются вбок, на телефоне гаснут к краю — видно, что там есть ещё */
+@media (max-width: 820px) { .hero .pills { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } }
