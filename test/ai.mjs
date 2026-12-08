@@ -183,6 +183,23 @@ try {
   const chat3 = await api('POST', 'ai/chats', {});
   R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Что ты обо мне знаешь?', provider: 'openai', model: 'gpt-test' });
   ok(/<память>[\s\S]*survival/.test(reqs.filter((x) => x.url === '/o/chat/completions').at(-1).body.messages[0].content), 'память видна другой модели в другом чате');
+
+  /* ---------- Gemini: подпись мыслей у вызова инструмента возвращается на следующем шаге ---------- */
+  ok((await api('PUT', 'ai/providers/gemini', { key: 'AIzaTestKey-1234567890', base: 'http://127.0.0.1:' + LLM + '/g' }))._status === 200, 'ключ Gemini сохранён');
+  const gtool = O.tool('call_g1', 'tasks_create', { title: 'Позвонить маме' });
+  gtool[0][1].choices[0].delta.tool_calls[0].extra_content = { google: { thought_signature: 'SIG-G1' } };
+  script.push(gtool, O.text('Готово, задача есть.'));
+  R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Поставь задачу позвонить маме', provider: 'gemini', model: 'gemini-2.5-flash' });
+  const greq = reqs.filter((x) => x.url === '/g/chat/completions');
+  const gm = greq.at(-1).body.messages.find((m) => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].id === 'call_g1');
+  ok(/Готово, задача есть/.test(R.text) && gm && gm.tool_calls[0].extra_content.google.thought_signature === 'SIG-G1', 'Gemini: thought_signature вернулась вместе с вызовом');
+  const chatG = await api('POST', 'ai/chats', {});
+  script.push(A.tool('toolu_g', 'tasks_create', { title: 'Полить цветы' }), A.text('Создал.'), O.text('Вижу всю историю.'));
+  await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Задача: полить цветы', provider: 'anthropic', model: 'claude-opus-5-5' });
+  R = await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Gemini, что было?', provider: 'gemini', model: 'gemini-2.5-flash' });
+  const gh = reqs.filter((x) => x.url === '/g/chat/completions').at(-1).body.messages.filter((m) => m.role === 'assistant' && m.tool_calls);
+  ok(gh.length && gh.every((m) => m.tool_calls[0].extra_content && m.tool_calls[0].extra_content.google.thought_signature === 'skip_thought_signature_validator'), 'Gemini: у чужих вызовов из истории — метка пропуска проверки подписи');
+  ok(reqs.filter((x) => x.url === '/o/chat/completions').every((x) => !JSON.stringify(x.body).includes('extra_content')), 'ChatGPT не получает полей Gemini');
   const before = (await api('GET', 'ai/chats/' + chat.id)).messages.length;
   script.push(A.tool('toolu_c', 'chat_compact', { summary: 'Сводка: создали заметку «Покупки» (удалена по просьбе), задачу «Купить молоко» на завтра 10:00, переключались между Claude и ChatGPT.', keep: 1 }), A.text('Прибрался в контексте.'));
   R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Сожми контекст, тема сменилась' });
@@ -217,7 +234,7 @@ try {
   C = await api('POST', 'ai/chats/' + chat.id + '/truncate', { from: lastUser.id });
   ok(!C.messages.some((m) => m.id >= lastUser.id), '«переспросить»: сообщения с этого места убраны');
   const fresh = await api('POST', 'ai/chats', {});
-  ok((await own.stream('ai/chats/' + fresh.id + '/send', { text: 'x', provider: 'gemini', model: 'g' }))._status === 400, 'провайдер без ключа — 400 с подсказкой');
+  ok((await own.stream('ai/chats/' + fresh.id + '/send', { text: 'x', provider: 'deepseek', model: 'g' }))._status === 400, 'провайдер без ключа — 400 с подсказкой');
 
   /* ---------- разовый ответ (кнопки ✨) ---------- */
   script.push(A.text('Короткий пересказ.'));
