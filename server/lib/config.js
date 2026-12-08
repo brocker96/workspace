@@ -79,6 +79,10 @@ export const config = {
   wgSync: get('WS_WG_SYNC', ''),
   gateTickMs: +get('WS_GATE_TICK_MS', 60000),
   panelTarget: get('WS_PANEL_TARGET', '127.0.0.1:443'),
+  // рабочий стол: установка программ через apt — root-служба workspace-apt; WS_APT_SYNC — команда для тестов и разработки
+  aptSync: get('WS_APT_SYNC', ''),
+  aptCache: get('WS_APT_CACHE', 'apt-cache'),
+  appDirs: get('WS_APP_DIRS', '/usr/share/applications:/usr/local/share/applications'),
   // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
   vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };

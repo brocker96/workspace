@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — установить или удалить программы (apt) по заявке владельца
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/workspace/deploy/apt-sync.py /var/lib/workspace/apt-request.json /var/lib/workspace/apt-status.json /var/lib/workspace/apt-log.txt
+TimeoutStartSec=40min
+PrivateTmp=true

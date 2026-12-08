@@ -20,7 +20,7 @@
       fontSize: fontSize(),
       onData: (s) => { if (tab.ws && tab.ws.readyState === 1 && tab.status === 'live') tab.ws.send(enc.encode(s)); },
       onResize: (cols, rows) => { if (tab.ws && tab.ws.readyState === 1 && tab.status === 'live') tab.ws.send(JSON.stringify({ t: 'resize', cols, rows })); },
-      onTitle: (t) => { tab.title = t || tab.name; paintTabs(); },
+      onTitle: (t) => { tab.title = t || tab.name; paintTabs(); if (W.embed && tab === T.active) W.embedSend('title', { title: tab.title, icon: 'terminal' }); },
       onMods: () => paintKeys(),
     });
     T.tabs.push(tab);
@@ -38,6 +38,7 @@
         if (first && onFirst) onFirst(null, m);
         first = false;
         tab.id = m.id; tab.tries = 0;
+        if (W.embed) W.embedSend('term', { sid: m.id, host: tab.host });
         if (m.exited) { setStatus(tab, 'exited'); return; }
         setStatus(tab, 'live');
         ws.send(JSON.stringify({ t: 'resize', cols: tab.emu.cols, rows: tab.emu.rows }));
@@ -72,7 +73,7 @@
     tab.emu.fullReset();
     wire(tab, new WebSocket(wsUrl('?id=' + encodeURIComponent(tab.id))));
   }
-  async function openTab(ho) {
+  async function openTab(ho, run) {
     const tab = makeTab(ho.id, ho.name);
     T.active = tab;
     paint();
@@ -84,6 +85,23 @@
     if (!ok) { closeTab(tab, true); return; }
     W.hosts.refresh();
     tab.emu.focus();
+    // окно рабочего стола с программой: запустить её, когда оболочка готова
+    if (run) setTimeout(() => { if (tab.ws && tab.status === 'live') tab.ws.send(enc.encode(run + '\r')); }, 350);
+  }
+  /* окно рабочего стола: одна сессия на окно. sid — вернуться к своей (после перезагрузки), host — новая на этом
+   * сервере, run — программа из «Магазина». Без сервера — свой VPS (127.0.0.1), иначе первый из списка. */
+  async function embedStart() {
+    const q = new URLSearchParams(location.search);
+    const sid = q.get('sid'), run = q.get('run') || '';
+    await W.hosts.refresh().catch(() => {});
+    if (sid) {
+      let s = null;
+      try { s = (await api.get('term/sessions')).sessions.find((x) => x.id === sid); } catch { /* */ }
+      if (s) { const tab = makeTab(s.host, s.name); tab.id = s.id; tab.title = s.title || s.name; T.active = tab; attach(tab); paint(); return; }
+    }
+    const list = W.hosts.list;
+    const ho = list.find((x) => x.id === q.get('host')) || list.find((x) => /^(127\.0\.0\.1|localhost|::1)$/.test(x.host)) || list[0];
+    if (ho) openTab(ho, run); else paint();
   }
   async function closeTab(tab, silent) {
     if (!silent && tab.status === 'live' && !(await W.confirm('Закрыть «' + tab.title + '»?', 'Сессия на сервере завершится, запущенные в ней программы остановятся.', 'Закрыть', true))) return;
@@ -151,8 +169,9 @@
       if (e.altKey && e.shiftKey && /^Digit[1-9]$/.test(e.code) && T.tabs[+e.code.slice(5) - 1]) { e.preventDefault(); T.active = T.tabs[+e.code.slice(5) - 1]; paint(); }
     };
     addEventListener('keydown', onKey);
+    if (W.embed) page.classList.add('t-embed');
     paint();
-    if (!T.synced) sync();
+    if (W.embed) { if (!T.embedded) { T.embedded = true; embedStart(); } } else if (!T.synced) sync();
     W.hosts.refresh().then(() => { if (!T.tabs.length) paint(); });
     return { el: page, title: 'Терминал', onShow: () => requestAnimationFrame(fitVh), tabTitle: () => (T.tabs.length > 1 ? String(T.tabs.length) : T.active ? T.active.title || T.active.name : ''), destroy: () => { ui = null; if (vv) vv.removeEventListener('resize', fitVh); removeEventListener('keydown', onKey); document.body.classList.remove('t-fullscreen', 't-kb'); } };
   };

@@ -6,6 +6,15 @@
 
   W.state = {};
   W.user = null;
+  /* окно рабочего стола: тот же Workspace в iframe, без меню и своих вкладок (см. desktop.js) */
+  W.embed = window.parent !== window && /(^|[?&])embed=1(&|$)/.test(location.search);
+  if (W.embed) {
+    document.documentElement.classList.add('embed');
+    // горячие клавиши рабочего стола (Alt+…) работают и когда фокус внутри окна — отдаём их родителю первыми
+    addEventListener('keydown', (e) => { try { if (parent.W.desktop) parent.W.desktop.hotkey(e); } catch { /* */ } }, true);
+  }
+  /** сказать рабочему столу (окну-родителю): заголовок, сессия терминала… */
+  W.embedSend = (type, data) => { if (!W.embed) return; try { frameElement.dispatchEvent(new CustomEvent('desk', { detail: { type, ...data } })); } catch { /* окно закрыли */ } };
   W.isGuest = () => !!(W.user && W.user.role === 'guest');
   /* права гостя из конструктора аккаунтов: { раздел: [действия] }; владельцу можно всё */
   W.can = (mod, act) => !W.isGuest() || !!(W.user.perms && (W.user.perms[mod] || []).includes(act));
@@ -56,6 +65,7 @@
       return start[0] === 'settings' ? ['settings', start[1]] : ['module', start[1], start[2]];
     }
     if (!parts.length) return ['home'];
+    if (parts[0] === 'desktop') return W.embed ? ['home'] : ['desktop'];
     if (parts[0] === 'settings') return ['settings', parts[1]];
     if (parts[0] === 'm' && parts[1]) return ['module', parts[1], parts[2]];
     if (parts[0] === 'setup' || parts[0] === 'login') return ['home'];
@@ -93,6 +103,7 @@
     const side = h('aside.side',
       h('div.side-top', h('a', { href: W.startHash() }, W.logo(false, 'Workspace'))),
       h('button.side-search', { type: 'button', onclick: () => W.palette() }, icon('search'), 'Поиск и команды', h('kbd', 'Ctrl K')),
+      W.isGuest() ? null : h('a.nav-item.desk-entry', { href: '#/desktop', title: 'Рабочий стол: разделы и терминалы в окнах, магазин программ' }, icon('monitor'), h('span', 'Рабочий стол')),
       nav,
       h('a.nav-item', { href: '#/settings', dataset: { id: 'settings' } }, icon('settings'), h('span', 'Настройки')),
       h('div.side-foot',
@@ -132,7 +143,7 @@
     addEventListener('scroll', onScroll, { passive: true });
     shell = { main, view: main.querySelector('.view'), title, mTitle, side, tabs, wtabs };
     if (W.refreshMonitorBadge) W.refreshMonitorBadge();
-    if (W.notifyStart) W.notifyStart();
+    if (W.notifyStart && !W.embed) W.notifyStart();
   }
   function moreSheet() {
     const body = h('div.tiles', { style: { gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px' } },
@@ -162,7 +173,7 @@
     const m = key.startsWith('m:') && W.mod(key.slice(2));
     return m ? { title: m.title, icon: m.icon } : { title: 'Страница', icon: 'file' };
   }
-  const saveTabs = () => { try { localStorage.setItem('ws:tabs2', JSON.stringify({ list: T.list.map((t) => ({ key: t.key, hash: t.hash })), active: T.active && T.active.key })); } catch { /* */ } };
+  const saveTabs = () => { if (W.embed) return; try { localStorage.setItem('ws:tabs2', JSON.stringify({ list: T.list.map((t) => ({ key: t.key, hash: t.hash })), active: T.active && T.active.key })); } catch { /* */ } };
   function loadTabs() {
     T.list = []; T.active = null;
     let saved = null; try { saved = JSON.parse(localStorage.getItem('ws:tabs2') || 'null'); } catch { /* */ }
@@ -218,8 +229,12 @@
       document.title = 'Workspace';
       return;
     }
-    if (!shell) { buildShell(); if (!T.list.length && !T.loaded) { loadTabs(); T.loaded = true; } }
+    // рабочий стол — поверх всего, вкладки и экраны под ним остаются как были
+    if (route[0] === 'desktop') { if (W.desktop) { W.desktop.open(); document.title = 'Рабочий стол · Workspace'; } else location.hash = '#/'; return; }
+    if (W.desktop) W.desktop.close();
+    if (!shell) { buildShell(); if (!T.list.length && !T.loaded && !W.embed) { loadTabs(); T.loaded = true; } }
     const key = keyOf(route), hash = location.hash || '#/';
+    W.lastHash = hash; // куда вернуться из рабочего стола
     if (T.active && T.active.key !== key) T.active.scroll = scrollY;
     let t = T.list.find((x) => x.key === key);
     const forceNew = T.forceNew; T.forceNew = false;
@@ -247,6 +262,7 @@
     shell.title.textContent = t.view.title || '';
     shell.mTitle.textContent = t.view.title || '';
     document.title = titleOf(t) + ' · Workspace';
+    W.embedSend('title', { title: titleOf(t), icon: metaOf(t.key).icon, hash });
     markActive(activeId(route));
     saveTabs(); paintTabs();
     scrollTo(0, t.scroll || 0);
@@ -265,6 +281,8 @@
   document.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest && e.target.closest('a[href^="#/"]')) e.preventDefault(); });
 
   async function logout() {
+    if (W.embed && parent.W && parent.W.logout) return parent.W.logout();
+    if (W.desktop) W.desktop.reset();
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
@@ -278,7 +296,9 @@
   }
   W.logout = logout;
   W.onAuthLost = () => {
+    if (W.embed && parent.W && parent.W.onAuthLost) return parent.W.onAuthLost();
     if (!W.user) return;
+    if (W.desktop) W.desktop.reset();
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
@@ -315,6 +335,7 @@
       list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
       return list;
     }
+    if (!W.embed) list.push({ group: 'Разделы', icon: 'monitor', label: 'Рабочий стол', hint: 'окна', run: () => W.go('#/desktop') });
     W.MODULES.forEach((m) => list.push({ group: 'Разделы', icon: m.icon, label: m.title, hint: m.ready ? '' : 'этап ' + m.stage, run: () => W.go(W.modHash(m)) }));
     [['security', 'Сменить пароль', 'key'], ['security', 'Новые коды восстановления', 'fingerprint'], ['sessions', 'Активные сессии', 'monitor'], ['telegram', 'Telegram: chat ID и проверка', 'send'], ['log', 'Журнал безопасности', 'clock'], ['about', 'О системе', 'info']]
       .forEach(([t, l, ic]) => list.push({ group: 'Настройки', icon: ic, label: l, run: () => W.go('#/settings/' + t) }));
@@ -350,7 +371,7 @@
   }
   W.palette = function () {
     if (!W.user) return;
-    if (document.querySelector('.pal-wrap')) return;
+    if (document.querySelector('.pal-wrap, .desk-lock')) return;
     const all = commands();
     const input = h('input.pal-in', { placeholder: 'Раздел, настройка или команда…', 'aria-label': 'Поиск', autocomplete: 'off', spellcheck: 'false' });
     const list = h('div.pal-list', { role: 'listbox' });
@@ -392,7 +413,7 @@
   });
   addEventListener('keydown', (e) => {
     // вкладки: Alt+1…9 — перейти, Alt+0 — последняя (Ctrl+цифры браузер не отдаёт)
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code) && shell && !document.querySelector('.overlay')) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code) && shell && !W.embed && !document.body.classList.contains('desk-on') && !document.querySelector('.overlay')) {
       const n = +e.code.slice(5);
       const t = n === 0 ? T.list[T.list.length - 1] : T.list[n - 1];
       if (t) { e.preventDefault(); e.stopPropagation(); activateTab(t); }

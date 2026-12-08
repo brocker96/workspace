@@ -250,6 +250,16 @@ systemctl enable --quiet --now workspace-ports.path
 systemctl start workspace-ports.service || true
 ok "порты серверов: ufw открывает и закрывает их сам (только правила с пометкой workspace-srv)"
 
+# «Магазин» рабочего стола: root-служба ставит и удаляет программы через apt по заявке (apt-request.json);
+# имена пакетов и запрет на удаление системных она проверяет сама, заявку пишет только владелец с 2FA
+for u in workspace-apt.service workspace-apt.path; do
+  sed -e "s#/var/lib/workspace/#$DATA_DIR/#g" -e "s#/opt/workspace/#$APP_DIR/#g" "$APP_DIR/deploy/$u" > "/etc/systemd/system/$u"
+  chmod 0644 "/etc/systemd/system/$u"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now workspace-apt.path
+ok "магазин программ рабочего стола (apt через root-службу workspace-apt)"
+
 # пропуск в панель (шлюз): root-служба поднимает WireGuard wsgate по списку пропусков из Workspace (wg.json);
 # пока пропусков нет и шлюз выключен, интерфейс не поднимается и порт закрыт
 step "Пропуск в панель (WireGuard)"

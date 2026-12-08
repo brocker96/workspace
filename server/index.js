@@ -27,6 +27,7 @@ import { registerAi } from './routes/ai.js';
 import { registerGate } from './routes/gate.js';
 import { registerFinance } from './routes/finance.js';
 import { registerNotify } from './routes/notify.js';
+import { registerDesktop } from './routes/desktop.js';
 import { startBadges } from './lib/badges.js';
 import { startFinance } from './lib/finance.js';
 import { gate, upgradeOk, startGate } from './lib/gate.js';
@@ -52,6 +53,7 @@ registerAi(r);
 registerGate(r);
 registerFinance(r);
 registerNotify(r);
+registerDesktop(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);

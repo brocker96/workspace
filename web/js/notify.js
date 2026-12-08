@@ -159,7 +159,8 @@
     const p = S.panel.el, r = S.panel.anchor.getBoundingClientRect();
     if (innerWidth < 640) { p.classList.add('m'); p.style.top = ''; p.style.right = ''; return; }
     p.classList.remove('m');
-    p.style.top = Math.round(r.bottom + 8) + 'px';
+    // колокольчик внизу (панель задач рабочего стола) — ленту открываем вверх
+    if (r.top > innerHeight / 2) { p.style.top = ''; p.style.bottom = Math.round(innerHeight - r.top + 8) + 'px'; } else { p.style.bottom = ''; p.style.top = Math.round(r.bottom + 8) + 'px'; }
     p.style.right = Math.max(12, Math.round(innerWidth - r.right - 6)) + 'px';
   }
   const outside = (e) => { if (S.panel && !S.panel.el.contains(e.target) && !S.panel.anchor.contains(e.target)) closePanel(); };
