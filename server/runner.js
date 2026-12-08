@@ -8,7 +8,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : (process.env['WS_RUNNER_' + k.toUpperCase()] || d); };
 const SOCKET = arg('socket');
@@ -40,6 +40,26 @@ function baseEnv(extra) {
   delete env.PATH_PREPEND;
   return env;
 }
+/* ---------- песочница (bubblewrap) для серверов, к которым есть доступ у гостей ----------
+   Код такого сервера (плагины, npm-скрипты) пишет гость, поэтому процесс видит файловую систему только для чтения,
+   а из папки файлов — только папку своего сервера. Спрятаны: остальные файлы владельца, дом раннера, сокет раннера,
+   процессы снаружи (свой /proc). Сеть общая — серверу нужны его порты. */
+let bwrapState = null;
+function bwrapOk() {
+  if (bwrapState === null) {
+    const r = spawnSync('bwrap', ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-pid', '--tmpfs', '/tmp', 'true'], { timeout: 10000, stdio: ['ignore', 'ignore', 'pipe'] });
+    bwrapState = r.status === 0 ? '' : String(r.error ? r.error.message : r.stderr || 'код ' + r.status).trim().slice(0, 300) || 'не запускается';
+  }
+  return bwrapState;
+}
+function sandboxed(argv, dir, cwd) {
+  const why = bwrapOk();
+  if (why) throw new Error('Изоляция сервера недоступна (bubblewrap: ' + why + '). Обнови Workspace через install.sh или забери у гостей доступ к этому серверу');
+  const hide = [...new Set([ROOT, HOME, path.dirname(SOCKET)])].flatMap((d) => ['--tmpfs', d]);
+  return ['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-ipc', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', ...hide,
+    '--bind', dir, dir, '--chdir', cwd, '--', ...argv];
+}
+
 function push(j, chunk) {
   if (!j.raw) { j.buf.push(chunk); j.size += chunk.length; }
   while (j.size > BUF && j.buf.length > 1) j.size -= j.buf.shift().length;
@@ -54,12 +74,18 @@ function start(m) {
   if (!cwd) throw new Error('Папка вне хранилища');
   const env = baseEnv(m.env);
   let argv = m.argv;
+  let sandbox = null;
+  if (m.sandbox) {
+    sandbox = inside(m.sandbox.dir);
+    if (!sandbox || sandbox === ROOT || !sandbox.startsWith(ROOT + path.sep) || (cwd !== sandbox && !cwd.startsWith(sandbox + path.sep))) throw new Error('Папка сервера вне хранилища');
+  }
   if (m.pty) {
     const cols = Math.max(20, Math.min(400, +m.cols || 120)), rows = Math.max(5, Math.min(200, +m.rows || 30));
     env.COLUMNS = String(cols); env.LINES = String(rows);
     // script(1) из util-linux даёт настоящий терминал без нативных модулей
     argv = ['script', '-qfec', 'stty cols ' + cols + ' rows ' + rows + ' 2>/dev/null; exec ' + m.argv.map(q).join(' '), '/dev/null'];
   }
+  if (sandbox) argv = sandboxed(argv, sandbox, cwd);
   const p = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ['pipe', 'pipe', m.stderr === 'ignore' ? 'ignore' : 'pipe'] });
   const j = { id: m.id, p, pid: p.pid, running: true, code: null, signal: null, started: Date.now(), ended: null, meta: m.meta || null, buf: [], size: 0, pty: !!m.pty, raw: !!m.raw };
   jobs.set(m.id, j);
@@ -102,7 +128,7 @@ function handle(c, m) {
 try { fs.unlinkSync(SOCKET); } catch { /* */ }
 const srv = net.createServer((c) => {
   clients.add(c);
-  c.write(JSON.stringify({ op: 'hello', jobs: [...jobs.values()].map(info), root: ROOT, home: HOME }) + '\n');
+  c.write(JSON.stringify({ op: 'hello', jobs: [...jobs.values()].map(info), root: ROOT, home: HOME, sandbox: bwrapOk() || 'ok' }) + '\n');
   let buf = '';
   c.on('data', (d) => {
     buf += d;

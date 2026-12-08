@@ -115,11 +115,11 @@ export function registerGuests(r) {
     const prob = A.passwordProblem(ctx.body.password);
     if (prob) fail(400, prob);
     const secret = A.newTotpSecret();
-    const ticket = A.newTicket({ uid: u.id, invite: u.invite, pass: A.hashPassword(ctx.body.password), secret }, 20 * 60e3);
+    const ticket = A.newTicket('invite', { uid: u.id, invite: u.invite, pass: A.hashPassword(ctx.body.password), secret }, 20 * 60e3);
     return { ticket, secret, uri: A.totpUri(secret, u.username, 'Workspace') };
   }, { public: true });
   r.post('/api/invite/finish', (ctx) => {
-    const t = A.getTicket(ctx.body.ticket);
+    const t = A.getTicket(ctx.body.ticket, 'invite');
     if (!t || !t.data.invite) fail(400, 'Время вышло — открой приглашение заново');
     const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'guest' AND invite = ?").get(t.data.uid, t.data.invite);
     if (!u || u.invite_exp < Date.now() || u.disabled) { A.dropTicket(ctx.body.ticket); fail(404, 'Приглашение недействительно или истекло'); }

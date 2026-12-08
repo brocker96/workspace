@@ -26,6 +26,7 @@ APP_DIR=/opt/workspace
 DATA_DIR=/var/lib/workspace
 CONF_DIR=/etc/workspace
 CONF=$CONF_DIR/config.env
+BACKUP_DIR=/var/backups/workspace
 SRC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 NODE_MAJOR=24
 
@@ -116,6 +117,20 @@ id workspace >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr
 install -d -m 0750 -o workspace -g workspace "$DATA_DIR"
 install -d -m 0750 -o root -g workspace "$CONF_DIR"
 install -d -m 0755 "$APP_DIR"
+# обновление: перед заменой кода — снимок данных (база целиком, ключи, конфиг). Хранятся 10 последних
+if [ -f "$DATA_DIR/workspace.sqlite" ]; then
+  BK="$BACKUP_DIR/$(date +%Y-%m-%d_%H-%M-%S)"
+  install -d -m 0700 "$BACKUP_DIR" "$BK"
+  # VACUUM INTO — целостная копия даже на работающей базе (WAL), без остановки сервиса
+  node -e 'const {DatabaseSync}=require("node:sqlite");const [src,dst]=process.argv.slice(1);new DatabaseSync(src,{readOnly:true}).exec("VACUUM INTO \x27"+dst.replace(/\x27/g,"\x27\x27")+"\x27")' \
+    "$DATA_DIR/workspace.sqlite" "$BK/workspace.sqlite" 2>/dev/null \
+    || { cp -a "$DATA_DIR/workspace.sqlite" "$BK/"; for w in -wal -shm; do [ -f "$DATA_DIR/workspace.sqlite$w" ] && cp -a "$DATA_DIR/workspace.sqlite$w" "$BK/"; done; }
+  for f in ai.key wg.json mail.json ports.json; do [ -f "$DATA_DIR/$f" ] && cp -a "$DATA_DIR/$f" "$BK/"; done
+  [ -f "$CONF" ] && cp -a "$CONF" "$BK/config.env"
+  chmod -R go-rwx "$BK"
+  ls -1d "$BACKUP_DIR"/20* 2>/dev/null | sort | head -n -10 | while read -r old; do case "$old" in "$BACKUP_DIR"/20*) rm -r -- "$old" ;; esac; done || true
+  ok "снимок данных перед обновлением: $BK"
+fi
 rsync -a --delete --exclude .git --exclude node_modules --exclude data --exclude 'data-*' --exclude config.env "$SRC_DIR"/ "$APP_DIR"/
 # одна зависимость — ssh2 (SFTP), чистый JS: без нативной сборки и без скриптов установки
 (cd "$APP_DIR" && npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null)
@@ -186,6 +201,24 @@ fi
 # отдельный пользователь: свои программы не видят базу, пароли и настройки Workspace
 id wsrun >/dev/null 2>&1 || useradd --system --home "$RUN_HOME" --shell /usr/sbin/nologin wsrun
 install -d -m 0750 -o wsrun -g wsrun "$RUN_HOME"
+# песочница для серверов, к которым есть доступ у гостей: их код (плагины, npm-скрипты) пишет гость,
+# и такой процесс видит только папку своего сервера (bubblewrap), а не все файлы и раннер
+apt-get install -y -qq bubblewrap >/dev/null
+bwrap_ok() { setpriv --reuid="$(id -u wsrun)" --regid="$(id -g wsrun)" --clear-groups bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --unshare-pid true >/dev/null 2>&1; }
+# Ubuntu 24.04+ пускает в user namespaces только программы с профилем AppArmor — даём такой профиль bwrap
+if ! bwrap_ok && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && command -v apparmor_parser >/dev/null; then
+  cat > /etc/apparmor.d/workspace-bwrap <<'AA'
+abi <abi/4.0>,
+include <tunables/global>
+profile workspace-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/workspace-bwrap>
+}
+AA
+  apparmor_parser -r /etc/apparmor.d/workspace-bwrap >/dev/null 2>&1 || true
+fi
+if bwrap_ok; then ok "Песочница для гостевых серверов (bubblewrap)"
+else echo "  ${c_err}!${c_0} bubblewrap не запускается — серверы, к которым есть доступ у гостей, не стартуют, пока это не исправить"; fi
 install -d -m 0700 -o workspace -g workspace "$FILES_DIR"
 # общий доступ к папке файлов через ACL: оба пользователя читают и пишут файлы друг друга
 setfacl -m u:wsrun:--x "$DATA_DIR"
@@ -300,7 +333,10 @@ if [ $CADDY = 1 ]; then
   step "Caddy → $DOMAIN"
   install -d /etc/caddy/sites /var/log/caddy
   chown caddy:caddy /var/log/caddy 2>/dev/null || true
-  sed -e "s/workspace.example.com/$DOMAIN/" -e "s/127.0.0.1:8787/127.0.0.1:$PORT/" -e '/^#/d' "$APP_DIR/deploy/Caddyfile.example" > /etc/caddy/sites/workspace.caddy
+  SITE=/etc/caddy/sites/workspace.caddy
+  # файл, который ты правил руками (без строки-метки «Создано install.sh»), обновление не трогает
+  MARK='# Создано install.sh. Правишь руками — удали эту строку, и обновления не будут менять файл'
+  sed -e "s/workspace.example.com/$DOMAIN/" -e "s/127.0.0.1:8787/127.0.0.1:$PORT/" -e '/^#/d' "$APP_DIR/deploy/Caddyfile.example" > "$SITE.new"
   if [ "$CF" = 1 ]; then
     # сертификат для связи Cloudflare → сервер: Origin-сертификат (Full strict) или свой от Caddy (Full)
     if [ -n "$CF_CERT$CF_KEY" ]; then
@@ -314,7 +350,7 @@ if [ $CADDY = 1 ]; then
     # адреса Cloudflare: только им верим заголовок CF-Connecting-IP (с настоящим IP посетителя)
     CF_IPS=$( { curl -fsS https://www.cloudflare.com/ips-v4; echo; curl -fsS https://www.cloudflare.com/ips-v6; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+/[0-9]+$' | tr '\n' ' ' || true)
     [ -n "$CF_IPS" ] || CF_IPS="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
-    cat > /etc/caddy/sites/workspace.caddy <<CADDY
+    cat > "$SITE.new" <<CADDY
 # Workspace за Cloudflare (оранжевое облако). Создано install.sh --cloudflare
 $DOMAIN {
 	$TLS
@@ -337,6 +373,11 @@ $DOMAIN {
 }
 CADDY
   fi
+  if [ -f "$SITE" ] && ! grep -q 'Создано install.sh' "$SITE" && ! cmp -s "$SITE" "$SITE.new"; then
+    rm -f "$SITE.new"; ok "${c_dim}$SITE изменён тобой — оставил как есть${c_0}"
+  else
+    { echo "$MARK"; grep -v '^# Workspace за Cloudflare' "$SITE.new"; } > "$SITE"; rm -f "$SITE.new"
+  fi
   if ! grep -qE '^\s*import\s+(/etc/caddy/)?sites/\*' /etc/caddy/Caddyfile 2>/dev/null; then
     if grep -qE '^:80\s*\{' /etc/caddy/Caddyfile 2>/dev/null && grep -q 'file_server' /etc/caddy/Caddyfile; then
       cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%s)"
@@ -350,8 +391,12 @@ CADDY
     printf '# Сертификат для почты (IMAP, SMTP). Создано install.sh --mail\n%s {\n\trespond "Workspace mail" 200\n}\n' "$MAIL" > /etc/caddy/sites/mail.caddy
   else rm -f /etc/caddy/sites/mail.caddy; fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile не прошёл проверку: caddy validate --config /etc/caddy/Caddyfile"
+  # validate от root сам создаёт файлы логов (root:root) — Caddy от пользователя caddy их потом не откроет
+  chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
   systemctl enable --quiet caddy
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  sleep 2
+  systemctl is-active --quiet caddy || { journalctl -u caddy -n 15 --no-pager; die "Caddy не запустился — лог выше"; }
   if [ "$CF" = 1 ]; then ok "https://$DOMAIN через Cloudflare — в панели Cloudflare: SSL/TLS → режим «$SSLMODE»"
   else ok "https://$DOMAIN (сертификат Caddy получит сам при первом заходе)"; fi
 fi

@@ -226,7 +226,7 @@
       const acc = accessEditor(servers, g.access);
       const vpn = vpnEditor(g.vpn);
       const gate = g.state === 'active' ? null : gateBox(g.gate);
-      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы от имени серверов (не от твоего аккаунта и без доступа к остальному Workspace).'), h('h4.g-h', 'VPN'), vpn,
+      W.sheet({ title: 'Доступ: ' + g.username, wide: true, body: [acc, h('p.muted.small', 'Права действуют сразу. «Файлы» дают менять код сервера — по сути запускать свои программы. Такие серверы работают в песочнице: видят только свою папку, а не твои файлы, другие серверы и сам Workspace.'), h('h4.g-h', 'VPN'), vpn,
         h('h4.g-h', 'Пропуск'), gate || h('p.muted.small', 'Пропусков у гостя: ' + (g.passes || 0) + '. Выдать новый или отключить — в «Настройки → Доступ».')],
         actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', icon: 'check', onClick: async (close) => {
           try { await api.put('guests/' + g.id, { access: acc.value(), vpn: vpn.value(), ...(gate ? { gate: gate.value() } : {}) }); close(); W.toast('Права сохранены', 'ok'); load(); } catch (e) { W.toast(e.message, 'bad'); }

@@ -104,6 +104,28 @@ try {
   ok((await g.api('GET', 'files/text?path=' + encodeURIComponent(a.dir + '/../../personal.txt')))._status === 400, 'выход через .. — отказ');
   r = await g.api('PUT', 'files/text', { path: a.dir + '/main.py', text: 'print("гость")\n' });
   ok(!r.error, 'правка файла в своём сервере');
+  // песочница: код сервера пишет гость — пусть попробует дотянуться до чужого изнутри процесса
+  const probe = [
+    'import os, socket',
+    'res = []',
+    'def t(name, f):',
+    '    try: f(); res.append(name + ":OPEN")',
+    '    except Exception: res.append(name + ":DENY")',
+    't("personal", lambda: open(' + JSON.stringify(path.join(DATA, 'files/personal.txt')) + ').read())',
+    't("other", lambda: os.listdir(' + JSON.stringify(path.join(DATA, 'files', b.dir.slice(1))) + '))',
+    't("db", lambda: open(' + JSON.stringify(path.join(DATA, 'workspace.sqlite')) + ', "rb").read(1))',
+    't("sock", lambda: socket.socket(socket.AF_UNIX).connect(' + JSON.stringify(path.join(DATA, 'runner.sock')) + '))',
+    't("own", lambda: open("main.py").read())',
+    'res.append("procs:" + str(len([p for p in os.listdir("/proc") if p.isdigit()])))',
+    'open("sbx.txt", "w").write(" ".join(res))',
+  ].join('\n') + '\n';
+  await g.api('PUT', 'files/text', { path: a.dir + '/main.py', text: probe });
+  await g.api('POST', 'servers/' + a.id + '/restart');
+  const sbx = path.join(DATA, 'files', a.dir.slice(1), 'sbx.txt');
+  for (let i = 0; i < 80 && !fs.existsSync(sbx); i++) await sleep(200);
+  const got = fs.existsSync(sbx) ? fs.readFileSync(sbx, 'utf8') : '(нет вывода)';
+  ok(/personal:DENY/.test(got) && /other:DENY/.test(got) && /db:DENY/.test(got) && /sock:DENY/.test(got) && /own:OPEN/.test(got), 'песочница: код гостя видит только свою папку — ' + got);
+  ok(+(/procs:(\d+)/.exec(got) || [0, 99])[1] <= 5, 'песочница: чужих процессов не видно');
   ok((await g.api('PUT', 'files/upload?path=' + encodeURIComponent(a.dir) + '&name=up.txt', null, 'abc')).path, 'загрузка в папку сервера');
   ok((await g.api('PUT', 'files/upload?path=/&name=up.txt', null, 'abc'))._status === 403, 'загрузка в корень — 403');
   ok((await g.api('POST', 'files/move', { paths: [a.dir + '/up.txt'], dest: '/' }))._status === 403, 'перенос наружу — 403');

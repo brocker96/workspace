@@ -14,7 +14,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ext = config.runnerSocket;
 const ev = new EventEmitter();
 ev.setMaxListeners(0);
-let sock = null, ready = null, child = null, jobs = new Map(), home = null;
+let sock = null, ready = null, child = null, jobs = new Map(), home = null, sandboxState = null;
 
 function startLocal() {
   const s = path.join(config.dataDir, 'runner.sock');
@@ -41,7 +41,7 @@ function connect() {
         while ((i = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, i); buf = buf.slice(i + 1);
           let m; try { m = JSON.parse(line); } catch { continue; }
-          if (m.op === 'hello') { jobs = new Map(m.jobs.map((j) => [j.id, j])); home = m.home; resolve(); }
+          if (m.op === 'hello') { jobs = new Map(m.jobs.map((j) => [j.id, j])); home = m.home; sandboxState = m.sandbox || null; resolve(); }
           onMsg(m);
         }
       });
@@ -78,11 +78,11 @@ function reply(op, id, ms = 10000) {
 }
 
 /** запустить процесс: argv, cwd (абсолютный путь внутри хранилища), pty, meta → {id, pid} */
-export async function run({ id, argv, cwd, env, pty = false, cols, rows, meta, stderr, raw }) {
+export async function run({ id, argv, cwd, env, pty = false, cols, rows, meta, stderr, raw, sandbox }) {
   await connect();
   id = id || crypto.randomBytes(8).toString('hex');
   const p = reply('spawned', id);
-  write({ op: 'spawn', id, argv, cwd, env, pty, cols, rows, meta, stderr, raw });
+  write({ op: 'spawn', id, argv, cwd, env, pty, cols, rows, meta, stderr, raw, sandbox });
   const r = await p;
   jobs.set(id, { id, pid: r.pid, running: true, code: null, started: Date.now(), meta: meta || null });
   return { id, pid: r.pid };
@@ -97,6 +97,8 @@ export async function list() { await connect(); return [...jobs.values()]; }
 export const get = (id) => jobs.get(id) || null;
 export const on = (event, id, fn) => { ev.on(event + ':' + id, fn); return () => ev.removeListener(event + ':' + id, fn); };
 export const onExit = (fn) => { ev.on('exit', fn); return () => ev.removeListener('exit', fn); };
+/** песочница для гостевых серверов: 'ok' или почему недоступна (старый раннер — null) */
+export async function sandboxInfo() { await connect(); return sandboxState; }
 export async function runnerHome() { await connect(); return home; }
 /** выполнить команду и дождаться результата (без терминала) */
 export async function exec(argv, cwd, { env, timeout = 120000, max = 4 * 1024 * 1024 } = {}) {

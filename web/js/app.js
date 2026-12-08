@@ -40,7 +40,7 @@
 
   /* ---------- оболочка ---------- */
   function navItem(m, on) {
-    return h('a.nav-item' + (on ? '.on' : ''), { href: W.modHash(m), dataset: { id: m.id } }, icon(m.icon), h('span', m.title),
+    return h('a.nav-item' + (on ? '.on' : ''), { href: W.modHash(m), dataset: { id: m.id }, title: m.title + ' · Ctrl+клик — в новой вкладке' }, icon(m.icon), h('span', m.title),
       !m.ready ? h('span.soon', 'скоро') : null);
   }
   function buildShell() {
@@ -115,24 +115,25 @@
   }
 
   /* ---------- вкладки: несколько живых экранов ----------
-   * Каждый раздел — своя вкладка; переключение не пересоздаёт экран (редактор, терминал, консоль остаются как были).
-   * «Лёгкие» экраны (главная, настройки, заглушки) — предпросмотр: следующий переход заменяет их, а не плодит вкладки. */
+   * Вкладки создаёт сам пользователь: «+», Ctrl/⌘+клик или клик колёсиком по разделу в меню.
+   * Обычный переход открывает раздел в текущей вкладке (как в браузере). Если раздел уже открыт в другой
+   * вкладке — переключаемся на неё. Вкладку с несохранённым или запущенным не заменяем — раздел откроется рядом.
+   * Переключение не пересоздаёт экран (редактор, терминал, консоль остаются как были). */
   const TABS_MAX = 10;
-  const HEAVY = new Set(['code', 'terminal', 'files', 'vault', 'monitor', 'servers', 'notes', 'tasks', 'learn', 'ai']);
   const T = { list: [], active: null };
   const keyOf = (route) => (route[0] === 'module' ? 'm:' + route[1] : route[0]);
-  const heavyKey = (k) => k.startsWith('m:') && HEAVY.has(k.slice(2)) && !!(W.modViews && W.modViews[k.slice(2)]);
+  const validKey = (k) => k === 'home' || k === 'settings' || (k.startsWith('m:') && !!W.mod(k.slice(2)));
   function metaOf(key) {
     if (key === 'home') return { title: 'Главная', icon: 'home' };
     if (key === 'settings') return { title: 'Настройки', icon: 'settings' };
     const m = key.startsWith('m:') && W.mod(key.slice(2));
     return m ? { title: m.title, icon: m.icon } : { title: 'Страница', icon: 'file' };
   }
-  const saveTabs = () => { try { localStorage.setItem('ws:tabs', JSON.stringify({ list: T.list.filter((t) => !t.preview).map((t) => ({ key: t.key, hash: t.hash })), active: T.active && T.active.key })); } catch { /* */ } };
+  const saveTabs = () => { try { localStorage.setItem('ws:tabs2', JSON.stringify({ list: T.list.map((t) => ({ key: t.key, hash: t.hash })), active: T.active && T.active.key })); } catch { /* */ } };
   function loadTabs() {
     T.list = []; T.active = null;
-    let saved = null; try { saved = JSON.parse(localStorage.getItem('ws:tabs') || 'null'); } catch { /* */ }
-    if (saved && Array.isArray(saved.list)) for (const x of saved.list.slice(0, TABS_MAX)) if (typeof x.key === 'string' && typeof x.hash === 'string' && heavyKey(x.key)) T.list.push({ key: x.key, hash: x.hash, view: null, pane: null, preview: false, used: 0 });
+    let saved = null; try { saved = JSON.parse(localStorage.getItem('ws:tabs2') || 'null'); } catch { /* */ }
+    if (saved && Array.isArray(saved.list)) for (const x of saved.list.slice(0, TABS_MAX)) if (typeof x.key === 'string' && typeof x.hash === 'string' && validKey(x.key)) T.list.push({ key: x.key, hash: x.hash, view: null, pane: null, used: 0 });
   }
   function destroyTab(t) { if (t.view && t.view.destroy) t.view.destroy(); if (t.pane) t.pane.remove(); t.view = null; t.pane = null; }
   function destroyAll() { T.list.forEach(destroyTab); T.list = []; T.active = null; }
@@ -140,14 +141,13 @@
   function titleOf(t) { const base = metaOf(t.key); const extra = t.view && t.view.tabTitle ? t.view.tabTitle() : ''; return extra ? base.title + ' · ' + extra : base.title; }
   function paintTabs() {
     if (!shell) return;
-    const show = T.list.length > 1 || (T.list.length === 1 && !T.list[0].preview);
+    const show = T.list.length > 1;
     shell.wtabs.hidden = !show;
     shell.main.classList.toggle('has-tabs', show);
     if (!show) return;
-    W.append(W.clear(shell.wtabs), ...T.list.map((t, i) => h('div.wtab' + (t === T.active ? '.on' : '') + (t.preview ? '.preview' : ''), {
-      role: 'tab', 'aria-selected': String(t === T.active), title: titleOf(t) + (i < 9 ? ' · Alt+' + (i + 1) : '') + (t.preview ? ' (предпросмотр: следующий раздел откроется на её месте)' : ''),
+    W.append(W.clear(shell.wtabs), ...T.list.map((t, i) => h('div.wtab' + (t === T.active ? '.on' : ''), {
+      role: 'tab', 'aria-selected': String(t === T.active), title: titleOf(t) + (i < 9 ? ' · Alt+' + (i + 1) : ''),
       onclick: () => activateTab(t), onauxclick: (e) => { if (e.button === 1) closeTab(t); },
-      ondblclick: () => { if (t.preview) { t.preview = false; saveTabs(); paintTabs(); } },
     }, icon(metaOf(t.key).icon), h('span.ellipsis', titleOf(t)), t.view && t.view.tabBusy && t.view.tabBusy() ? h('i.wtab-dot') : null,
     h('button.wtab-x', { type: 'button', 'aria-label': 'Закрыть вкладку', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('x')))),
     h('button.wtab-add', { type: 'button', title: 'Открыть раздел в новой вкладке', 'aria-label': 'Новая вкладка', onclick: () => { T.forceNew = true; W.palette(); } }, icon('plus')));
@@ -192,11 +192,11 @@
     const forceNew = T.forceNew; T.forceNew = false;
     const fresh = W.goFresh; W.goFresh = false;
     if (!t) {
-      // новый раздел: на месте вкладки-предпросмотра или рядом с текущей
-      const pv = !forceNew && T.active && T.active.preview ? T.active : null;
-      if (pv) { destroyTab(pv); T.list.splice(T.list.indexOf(pv), 1, (t = { key, hash, view: null, pane: null })); }
-      else { t = { key, hash, view: null, pane: null }; const i = T.active ? T.list.indexOf(T.active) + 1 : T.list.length; T.list.splice(i, 0, t); }
-      t.preview = !heavyKey(key);
+      // новый раздел: в текущей вкладке; рядом — только по просьбе (+, Ctrl+клик) или если в текущей что-то не сохранено / запущено
+      const cur = T.active;
+      const keep = cur && cur.view && cur.view.tabBusy && cur.view.tabBusy();
+      if (cur && !forceNew && !keep) { destroyTab(cur); T.list.splice(T.list.indexOf(cur), 1, (t = { key, hash, view: null, pane: null })); }
+      else { t = { key, hash, view: null, pane: null }; const i = cur ? T.list.indexOf(cur) + 1 : T.list.length; T.list.splice(i, 0, t); }
       // лишние вкладки — закрываем самую давнюю
       while (T.list.length > TABS_MAX) { const old = T.list.filter((x) => x !== t).sort((a, b) => (a.used || 0) - (b.used || 0))[0]; T.list.splice(T.list.indexOf(old), 1); destroyTab(old); }
     } else if (t.view && (fresh || (t.hash !== hash && !(t !== T.active && hash.indexOf('?') < 0 && t.hash.startsWith(hash + '?'))))) { destroyTab(t); }
@@ -220,6 +220,16 @@
   }
   W.tabs = { list: () => T.list, close: (key) => { const t = T.list.find((x) => x.key === key); if (t) closeTab(t); } };
   addEventListener('hashchange', render);
+  // Ctrl/⌘+клик или колёсико по ссылке на раздел — открыть в новой вкладке Workspace (а не браузера)
+  const newTabClick = (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/"]');
+    if (!a || !shell || !(e.ctrlKey || e.metaKey || e.button === 1)) return;
+    e.preventDefault();
+    if (e.type === 'auxclick' || e.type === 'click') { T.forceNew = true; W.go(a.getAttribute('href')); }
+  };
+  document.addEventListener('click', newTabClick);
+  document.addEventListener('auxclick', (e) => { if (e.button === 1) newTabClick(e); });
+  document.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest && e.target.closest('a[href^="#/"]')) e.preventDefault(); });
 
   async function logout() {
     if (W.vaultLock) W.vaultLock(true);
@@ -228,7 +238,7 @@
     if (W.ai && W.ai.closeDrawer) W.ai.closeDrawer();
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
     W.user = null; shell = null; destroyAll(); T.loaded = false;
-    try { localStorage.removeItem('ws:tabs'); } catch { /* */ }
+    try { localStorage.removeItem('ws:tabs2'); } catch { /* */ }
     location.hash = '#/';
     render();
   }
@@ -287,6 +297,7 @@
     if (W.serversCommands) list.push(...W.serversCommands());
     if (W.aiCommands) list.push(...W.aiCommands());
     list.push({ group: 'Действия', icon: 'send', label: 'Отправить тест в Telegram', run: () => api.post('settings/telegram/test').then(() => W.toast('Отправлено', 'ok'), (e) => W.toast(e.message, 'bad')) });
+    list.push({ group: 'Действия', icon: 'plus', label: 'Новая вкладка… (или Ctrl+клик по разделу)', run: () => { T.forceNew = true; setTimeout(() => W.palette(), 0); } });
     list.push({ group: 'Действия', icon: 'refresh', label: 'Обновить страницу', run: () => location.reload() });
     list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
     return list;

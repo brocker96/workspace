@@ -127,15 +127,17 @@ setInterval(() => { const now = Date.now(); for (const [k, l] of fails) if (!l.s
 
 /* ---------- одноразовые билеты (второй шаг входа, установка) ---------- */
 const tickets = new Map();
-export function newTicket(data, ttlMs = 5 * 60e3) {
+// у билета есть вид (login, setup, invite): билет одного шага нельзя подсунуть в другой
+export function newTicket(kind, data, ttlMs = 5 * 60e3) {
   const id = crypto.randomBytes(24).toString('base64url');
-  tickets.set(id, { data, until: Date.now() + ttlMs, tries: 0 });
+  tickets.set(id, { kind, data, until: Date.now() + ttlMs, tries: 0 });
   return id;
 }
-export function getTicket(id) {
+export function getTicket(id, kind) {
+  if (typeof id !== 'string') return null;
   const t = tickets.get(id);
   if (!t || t.until < Date.now()) { tickets.delete(id); return null; }
-  return t;
+  return t.kind === kind ? t : null;
 }
 export const dropTicket = (id) => tickets.delete(id);
 setInterval(() => { const now = Date.now(); for (const [k, t] of tickets) if (t.until < now) tickets.delete(k); }, 60e3).unref();

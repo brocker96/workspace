@@ -209,11 +209,20 @@ const cardFront = (c, left) => '🃏 <b>' + esc(cut(c.front, 1500)) + '</b>' + (
 const cardBack = (c) => '🃏 <b>' + esc(cut(c.front, 1200)) + '</b>\n— — —\n' + esc(cut(c.back, 2000)) + (c.example ? '\n\n<i>' + esc(cut(c.example, 400)) + '</i>' : '');
 
 /* ---------- обработка ---------- */
+// групповой чат (id начинается с «-»): писать туда может любой участник, поэтому там — только оповещения и состояние.
+// ИИ (он читает заметки и файлы), /unlock, заметки, задачи, карточки и VPN — только в личном чате с ботом
+const isGroup = (chat) => String(chat).startsWith('-');
+const GROUP_CMDS = new Set(['start', 'help', 'status', 'checks', 'alerts', 'summary', 'top', 'mutes']);
+const GROUP_CB = /^(m:\d+:|um:|r:\d+$|ra$|x:|top$|cmd:status$)/;
 async function handle(u) {
   if (u.message) {
     const msg = u.message, chat = msg.chat.id, text = (msg.text || '').trim();
     if (!isAllowedChat(chat)) { if (/^\/start\b/.test(text)) await stranger(chat, msg.from); return; }
     const m = /^\/(\w+)(?:@\w+)?/.exec(text);
+    if (isGroup(chat)) {
+      if (!m) return;
+      if (!GROUP_CMDS.has(m[1].toLowerCase())) return send(chat, '🔒 В группе я только присылаю оповещения и показываю состояние. Остальное — в личном чате со мной.');
+    }
     if (m) return command(chat, m[1].toLowerCase(), text.slice(m[0].length).trim());
     // обычный текст — в заметки («Входящие»); кнопка переносит его в заметку дня
     const n = text ? N.fromTelegram(text) : null;
@@ -222,7 +231,7 @@ async function handle(u) {
   }
   if (u.callback_query) {
     const q = u.callback_query, chat = q.message && q.message.chat && q.message.chat.id;
-    if (!isAllowedChat(chat)) return call('answerCallbackQuery', { callback_query_id: q.id, text: 'Нет доступа' }).catch(() => {});
+    if (!isAllowedChat(chat) || (isGroup(chat) && !GROUP_CB.test(String(q.data || '')))) return call('answerCallbackQuery', { callback_query_id: q.id, text: 'Нет доступа' + (isGroup(chat) ? ': в группе — только оповещения' : '') }).catch(() => {});
     let answer = '';
     try { answer = (await callback(q, chat, String(q.data || ''))) || ''; }
     catch (e) { answer = '⚠️ ' + e.message; }
