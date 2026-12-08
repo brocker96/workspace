@@ -7,6 +7,7 @@ import * as sys from './system.js';
 import * as V from './vpn.js';
 import * as N from './notes.js';
 import * as T from './todo.js';
+import * as FIN from './finance.js';
 import * as L from './learn.js';
 import * as AI from './ai.js';
 import * as G from './gate.js';
@@ -18,7 +19,7 @@ const pct = (x) => Math.round(x * 100) + '%';
 
 const COMMANDS = [
   ['status', 'Сервер и проверки'], ['checks', 'Все проверки'], ['alerts', 'Открытые инциденты'],
-  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['unlock', 'Открыть панель на 30 минут (шлюз)'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
+  ['top', 'Самые прожорливые процессы'], ['vpn', 'VPN: устройства и трафик'], ['summary', 'Сводка за день'], ['tasks', 'Задачи на сегодня'], ['fin', 'Накопления: /fin +500 конверт'], ['task', 'Новая задача: /task текст завтра 18:00'], ['cards', 'Повторить карточки'], ['ai', 'Спросить ИИ: /ai вопрос'], ['today', 'Заметка дня'], ['unlock', 'Открыть панель на 30 минут (шлюз)'], ['mutes', 'Что заглушено'], ['help', 'Что я умею'],
 ];
 const STATE_ICON = { up: '🟢', down: '🔴', pending: '⚪️', paused: '⏸' };
 
@@ -173,6 +174,13 @@ async function command(chat, cmd, args = '') {
       const when = [T.human(t.due), t.at].filter(Boolean).join(' ');
       return send(chat, '✅ Задача: <b>' + esc(t.title) + '</b>' + (when ? '\n📅 ' + esc(when) + (t.at && t.notify ? ' — напомню' : '') : '') + (t.repeat ? ' 🔁' : ''),
         { silent: true, buttons: [[{ text: '✅ Готово', data: 'td:' + t.id }, { text: '🗑 Удалить', data: 'tx:' + t.id }]] });
+    }
+    case 'fin': case 'money': {
+      if (!args) return send(chat, FIN.summaryText());
+      let r; try { r = FIN.quickOp(args); } catch (e) { return send(chat, '⚠️ ' + esc(e.message)); }
+      const o = FIN.overview();
+      return send(chat, (r.op.amount > 0 ? '💵 Положил ' : '💸 Взял ') + FIN.fmt(Math.abs(r.op.amount), r.envelope.currency) + ' — <b>' + esc(r.envelope.name) + '</b>' + (r.op.note ? ' (' + esc(r.op.note) + ')' : '') +
+        '\nВ конверте: ' + FIN.fmt(r.envelope.balance, r.envelope.currency) + '\nВсего: ' + FIN.fmt(o.total) + (o.goal.target ? ' · цель ' + Math.round(o.goal.pct * 100) + '%' : ''), { silent: true });
     }
     case 'cards': case 'learn': return sendCard(chat);
     case 'ai': {

@@ -131,7 +131,7 @@ try {
   const note = (await api('GET', 'notes?q=молоко')).notes[0];
   ok(note && note.title === 'Покупки' && note.folder === 'Дом', 'агент создал заметку');
   const r1 = reqs.filter((x) => x.url === '/a/v1/messages');
-  ok(r1[0].body.tools.some((t) => t.name === 'notes_create' && t.eager_input_streaming === true) && /Workspace/.test(r1[0].body.system[0].text) && /<context>\nОткрыта папка «Дом»/.test(r1[0].body.messages[0].content) && r1[0].body.fallbacks === 'default' && r1[0].headers['anthropic-beta'] === 'server-side-fallback-2026-07-01', 'запрос к Claude: инструменты, системный промпт, контекст экрана, запасная модель при отказе');
+  ok(r1[0].body.tools.some((t) => t.name === 'notes_create' && t.eager_input_streaming === true) && /Workspace/.test(r1[0].body.system[0].text) && /<context>\nОткрыта папка «Дом»/.test(r1[0].body.messages[0].content[0].text) && /^\[.+\] Создай заметку/.test(r1[0].body.messages[0].content[0].text) && r1[0].body.messages.at(-1).content.at(-1).cache_control?.type === 'ephemeral' && r1[1].body.messages.at(-1).content.at(-1).type === 'tool_result' && r1[1].body.messages.at(-1).content.at(-1).cache_control?.type === 'ephemeral' && r1[0].body.fallbacks === 'default' && r1[0].headers['anthropic-beta'] === 'server-side-fallback-2026-07-01', 'запрос к Claude: инструменты, системный промпт, контекст экрана, время у сообщения, метка кеша на последнем сообщении, запасная модель при отказе');
   const second = r1[1].body.messages;
   ok(second[1].role === 'assistant' && second[1].content[0].type === 'thinking' && second[1].content[0].signature === 'SIG123' && second[2].content[0].type === 'tool_result' && second[2].content[0].tool_use_id === 'toolu_1', 'блок размышлений вернулся как был, результат инструмента — tool_result');
   chat = await api('GET', 'ai/chats/' + chat.id);
@@ -217,7 +217,7 @@ try {
   R = await own.stream('ai/chats/' + chat4.id + '/send', { text: 'шаг 5' });
   C = await api('GET', 'ai/chats/' + chat4.id);
   ok(R.names.includes('compact') && /шаги 1–2/.test(C.memory) && C.messages.filter((m) => m.role === 'user').length === 5 && /всё помню/.test(R.text), 'длинный разговор сжался сам (модель написала сводку), переписка цела');
-  ok(/Сожми эту часть разговора/.test(reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body.messages[0].content), 'сводку пишет сама модель');
+  ok(/Сожми эту часть разговора/.test(reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body.messages[0].content[0].text), 'сводку пишет сама модель');
   await api('PUT', 'ai/settings', { context: 'medium' });
 
   /* ---------- стоп, ошибки, переспросить ---------- */
@@ -241,7 +241,7 @@ try {
   R = await own.stream('ai/quick', { prompt: 'Перескажи', text: 'Длинный текст заметки' });
   const q = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body;
   ok(/Тёплый и дружелюбный/.test(q.system[0].text), '✨ тоже с характером модели');
-  ok(R.text === 'Короткий пересказ.' && !q.tools && /<text>\nДлинный текст заметки/.test(q.messages[0].content), '✨ разовый ответ: без инструментов и истории');
+  ok(R.text === 'Короткий пересказ.' && !q.tools && /<text>\nДлинный текст заметки/.test(q.messages[0].content[0].text), '✨ разовый ответ: без инструментов и истории');
   // модель по умолчанию не выбрана (выбирали только в чатах) — ✨ берёт модель последнего чата, а не «подключи ИИ»
   const keepModel = (await api('GET', 'ai/settings')).model;
   await api('PUT', 'ai/settings', { model: '' });
@@ -263,6 +263,21 @@ try {
   await g.api('POST', 'invite/finish', { ticket: gs.ticket, code: code(gs.secret) });
   for (const [m, pth] of [['GET', 'ai/settings'], ['GET', 'ai/chats'], ['POST', 'ai/chats/' + chat.id + '/send'], ['POST', 'ai/quick'], ['PUT', 'ai/providers/openai']])
     ok((await g.api(m, pth, m === 'GET' ? undefined : {}))._status === 403, 'гостю закрыто: ' + m + ' ' + pth);
+
+  /* ---------- быстрые файлы: карта папок в подсказке, файл в новой подпапке — одним вызовом ---------- */
+  fs.mkdirSync(path.join(DATA, 'files/Учёба/Математика/Алгебра'), { recursive: true });
+  const fchat = await api('POST', 'ai/chats', { provider: 'anthropic', model: chat.model });
+  script.push(A.tool('toolu_f', 'files_write', { path: '/Учёба/Математика/Геометрия/конспект.md', text: '# Треугольники' }), A.text('Создал.'));
+  R = await own.stream('ai/chats/' + fchat.id + '/send', { text: 'создай конспект по геометрии в папке математики' });
+  const fsys = reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body;
+  const sysText = JSON.stringify(fsys.system);
+  ok(/папки_хранилища/.test(sysText) && /Математика\/[^"]*Алгебра\//.test(sysText) && /минимум шагов/.test(sysText), 'ИИ сразу видит карту папок и правило «минимум шагов»');
+  ok(fs.readFileSync(path.join(DATA, 'files/Учёба/Математика/Геометрия/конспект.md'), 'utf8') === '# Треугольники', 'файл в новой подпапке — одним вызовом, папка создалась сама');
+  ok(fsys.tools.some((t) => t.name === 'files_tree') && fsys.tools.some((t) => t.name === 'files_search' && t.input_schema.properties.dirs), 'есть files_tree и поиск только папок');
+  script.push(A.tool('toolu_f2', 'files_search', { q: 'алгебра', dirs: true }), A.text('Нашёл.'));
+  R = await own.stream('ai/chats/' + fchat.id + '/send', { text: 'где папка алгебры?' });
+  const fres = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body.messages.at(-1).content.find((c) => c.type === 'tool_result');
+  ok(fres && /Учёба\/Математика\/Алгебра/.test(JSON.stringify(fres.content)), 'поиск папки без учёта регистра');
 
   /* ---------- Telegram ---------- */
   script.push(A.tool('toolu_t', 'tasks_list', { filter: 'open' }), A.text('Открыта одна задача: купить молоко.'));

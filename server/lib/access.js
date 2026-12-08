@@ -21,6 +21,7 @@ export const MODULES = {
   ai: { label: 'ИИ', acts: { chat: 'Свои чаты — без действий в разделах и без твоей памяти (ключи твои)' } },
   notes: { label: 'Заметки', acts: { view: 'Читать', edit: 'Создавать, менять, удалять' } },
   tasks: { label: 'Задачи', acts: { view: 'Смотреть', edit: 'Создавать, менять, удалять' } },
+  finance: { label: 'Финансы', acts: { view: 'Смотреть конверты и цель', edit: 'Пополнять, брать, менять конверты' } },
   learn: { label: 'Учёба', acts: { view: 'Смотреть', edit: 'Заниматься, добавлять, менять' } },
   vault: { label: 'Пароли', acts: { view: 'Открывать (нужен мастер-пароль)', edit: 'Менять записи' } },
   files: { label: 'Файлы', acts: { view: 'Смотреть и скачивать всё хранилище', edit: 'Загружать, менять, удалять, публичные ссылки', hosts: 'SFTP-подключения к другим серверам' } },
@@ -162,6 +163,7 @@ function needFor(route) {
   if (under('/api/monitor')) return [['monitor', get ? 'view' : 'manage']];
   if (under('/api/notes')) return [['notes', get ? 'view' : 'edit']];
   if (under('/api/tasks')) return [['tasks', get ? 'view' : 'edit']];
+  if (under('/api/finance')) return [['finance', get || p === '/api/finance/rates' ? 'view' : 'edit']];
   if (under('/api/learn')) return [['learn', get ? 'view' : 'edit']];
   if (under('/api/vault')) return [['vault', get || p === '/api/vault/event' ? 'view' : 'edit']];
   if (under('/api/term')) return [['terminal', 'use']];

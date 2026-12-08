@@ -111,20 +111,29 @@ export const TOOLS = [
   { name: 'learn_settings', mod: 'learn', d: 'Настройки учёбы: новых карточек в день, цель опыта на день.', p: { newPerDay: n(''), goal: n('') }, run: (a) => (a.newPerDay != null || a.goal != null ? L.setSettings(a) : L.settings()) },
 
   /* ---------- файлы ---------- */
-  { name: 'files_list', mod: 'files', d: 'Список файлов и папок в хранилище (путь от корня, например /Документы).', p: { path: s('папка, по умолчанию /') }, run: async (a) => { const r = await F.list(a.path || '/'); return { path: r.path, items: (r.items || []).slice(0, 300).map((i) => ({ name: i.name, dir: i.dir, size: i.size, mtime: i.mtime })) }; } },
+  { name: 'files_list', mod: 'files', d: 'Список файлов и папок в одной папке хранилища (путь от корня, например /Документы). Чтобы увидеть структуру глубже — files_tree, а не обход по одной папке.', p: { path: s('папка, по умолчанию /') }, run: async (a) => { const r = await F.list(a.path || '/'); return { path: r.path, items: (r.items || []).slice(0, 300).map((i) => ({ name: i.name, dir: i.dir, size: i.size, mtime: i.mtime })) }; } },
+  { name: 'files_tree', mod: 'files', d: 'Дерево папок за ОДИН вызов (по умолчанию 4 уровня, только папки; files=true — и файлы). Используй, чтобы сразу найти нужную папку/подпапку.', p: { path: s('откуда, по умолчанию /'), depth: n('глубина 1–8, по умолчанию 4'), files: b('показать и файлы') },
+    run: (a) => F.tree(a.path || '/', { depth: Math.max(1, Math.min(8, +a.depth || 4)), files: !!a.files, max: 600 }) },
   { name: 'files_read', mod: 'files', d: 'Прочитать текстовый файл (до 2 МБ).', p: { path: s('путь к файлу') }, req: ['path'], run: async (a) => { const r = await F.readText(a.path); return { size: r.size, text: r.text.slice(0, 100000), cut: r.text.length > 100000 }; } },
-  { name: 'files_write', mod: 'files', d: 'Записать текстовый файл: создать новый или перезаписать существующий (перезапись — с подтверждением).', p: { path: s('путь к файлу'), text: s('содержимое целиком') }, req: ['path', 'text'],
+  { name: 'files_write', mod: 'files', d: 'Записать текстовый файл по полному пути: создать новый или перезаписать (перезапись — с подтверждением). Недостающие папки по пути создаются сами — не создавай их отдельно и не проверяй заранее.', p: { path: s('полный путь к файлу, например /Проекты/Сайт/index.html'), text: s('содержимое целиком') }, req: ['path', 'text'],
     danger: async (a) => { try { await F.real(a.path); return true; } catch { return false; } },
     run: async (a) => {
-      const parts = String(a.path).split('/').filter(Boolean), name = parts.pop(), dir = '/' + parts.join('/');
-      try { await F.real(a.path); } catch { await F.upload(textReq(a.text), dir, name, false); return { created: a.path }; }
+      const rel = String(a.path).split('/').filter(Boolean).join('/');
+      try { await F.real(a.path); } catch { const r = await F.upload(textReq(a.text), '/', rel, false); return { created: r.path, size: r.size }; }
       return F.writeText(a.path, a.text);
     } },
-  { name: 'files_mkdir', mod: 'files', d: 'Создать папку.', p: { dir: s('где'), name: s('имя') }, req: ['name'], run: (a) => F.mkdir(a.dir || '/', a.name) },
+  { name: 'files_mkdir', mod: 'files', d: 'Создать папку (можно сразу вложенную: name «Учёба/2025/Математика»). Для файла не нужна — files_write создаёт папки сам.', p: { dir: s('где, по умолчанию /'), name: s('имя или путь из нескольких папок') }, req: ['name'],
+    run: async (a) => {
+      const segs = String(a.name).split('/').filter(Boolean);
+      if (segs.length < 2) return F.mkdir(a.dir || '/', a.name, false);
+      let cur = a.dir || '/';
+      for (const sname of segs) { const next = (cur === '/' ? '' : cur) + '/' + sname; try { await F.real(next); } catch { await F.mkdir(cur, sname, false); } cur = next; }
+      return { path: cur };
+    } },
   { name: 'files_rename', mod: 'files', d: 'Переименовать файл или папку.', p: { path: s(''), name: s('новое имя') }, req: ['path', 'name'], danger: true, run: (a) => F.rename(a.path, a.name) },
   { name: 'files_move', mod: 'files', d: 'Переместить или скопировать файлы в папку.', p: { paths: arr('пути'), dest: s('папка назначения'), copy: b('копировать вместо переноса') }, req: ['paths', 'dest'], danger: (a) => !a.copy, run: (a) => F.moveMany(a.paths, a.dest, !!a.copy) },
   { name: 'files_trash', mod: 'files', d: 'Удалить файлы в корзину.', p: { paths: arr('пути') }, req: ['paths'], danger: true, run: (a) => F.trash(a.paths) },
-  { name: 'files_search', mod: 'files', d: 'Найти файлы по имени.', p: { q: s('часть имени'), from: s('папка') }, req: ['q'], run: async (a) => (await F.search(a.from || '/', a.q, 100)) },
+  { name: 'files_search', mod: 'files', d: 'Найти файлы и папки по части имени во всём хранилище за один вызов (регистр и «ё» не важны). dirs=true — только папки.', p: { q: s('часть имени'), from: s('папка, по умолчанию /'), dirs: b('только папки') }, req: ['q'], run: async (a) => (await F.search(a.from || '/', a.q, 100, { dirsOnly: !!a.dirs })) },
   { name: 'files_usage', mod: 'files', d: 'Сколько места занимают файлы и сколько свободно.', p: {}, run: () => F.usage() },
   { name: 'files_share', mod: 'files', d: 'Создать публичную ссылку на файл (на N дней).', p: { path: s(''), days: n('дней, по умолчанию 7') }, req: ['path'], danger: true, run: (a) => F.shareCreate(a.path, a.days || 7, null) },
 

@@ -204,7 +204,10 @@
       const md = h('div.md.ai-md');
       mdInto(md, m.text);
       const tools = h('div.ai-tools', (m.tools || []).map((c) => { const k = toolCard(c); const r = results && results.get(c.id); if (r) k.setResult(r); return k; }));
-      const meta = h('div.ai-meta', m.model ? h('span', m.model) : null, m.stop === 'stopped' ? h('span.badge.warn', 'остановлено') : null, m.stop === 'refusal' ? h('span.badge.warn', 'модель отказалась') : null);
+      const sec = (x) => (x / 1000).toFixed(1).replace('.', ',') + ' с';
+      const ms = m.ms && m.ms.total ? h('span.ai-ms', { title: 'Ожидание первого слова / весь шаг' + (m.ms.in ? ' · из кеша прочитано ' + Math.round(100 * (m.ms.cached || 0) / m.ms.in) + '% запроса' : '') },
+        icon('clock'), sec(m.ms.first) + ' / ' + sec(m.ms.total) + (m.ms.in && m.ms.cached ? ' · кеш ' + Math.round(100 * m.ms.cached / m.ms.in) + '%' : '')) : null;
+      const meta = h('div.ai-meta', m.model ? h('span', m.model) : null, ms, m.stop === 'stopped' ? h('span.badge.warn', 'остановлено') : null, m.stop === 'refusal' ? h('span.badge.warn', 'модель отказалась') : null);
       const err = m.error ? h('div.ai-err', icon('alert'), h('span', m.error), h('button.btn.sm', { type: 'button', onclick: () => retry() }, icon('refresh'), 'Повторить')) : null;
       const acts = h('div.ai-acts', m.text ? h('button.icon-btn.sm', { type: 'button', title: 'Копировать', onclick: () => W.copy(m.text) }, icon('copy')) : null,
         h('button.icon-btn.sm.ai-regen', { type: 'button', title: 'Ответить заново', onclick: () => retry() }, icon('refresh')));

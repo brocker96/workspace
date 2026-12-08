@@ -25,6 +25,8 @@ import { startTodo } from './lib/todo.js';
 import { registerLearn } from './routes/learn.js';
 import { registerAi } from './routes/ai.js';
 import { registerGate } from './routes/gate.js';
+import { registerFinance } from './routes/finance.js';
+import { startFinance } from './lib/finance.js';
 import { gate, upgradeOk, startGate } from './lib/gate.js';
 import { startLearn } from './lib/learn.js';
 import { startMail } from './lib/mail.js';
@@ -46,6 +48,7 @@ registerTodo(r);
 registerLearn(r);
 registerAi(r);
 registerGate(r);
+registerFinance(r);
 
 const server = http.createServer(async (req, res) => {
   securityHeaders(res);
@@ -110,6 +113,7 @@ server.listen(config.port, config.host, () => {
   startMail();
   startWebmail();
   startNotes();
+  startFinance();
   startTodo(summaryHooks);
   startLearn(summaryHooks);
   startGate();

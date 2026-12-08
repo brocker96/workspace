@@ -308,6 +308,7 @@
       if (W.serversCommands && W.sees('servers')) list.push(...W.serversCommands());
       if (W.filesCommands && W.sees('files')) list.push(...W.filesCommands());
       if (W.termCommands && W.sees('terminal')) list.push(...W.termCommands());
+      if (W.financeCommands && W.sees('finance')) list.push(...W.financeCommands());
       list.push({ group: 'Действия', icon: 'logout', label: 'Выйти', run: logout });
       return list;
     }
@@ -321,6 +322,7 @@
     list.push({ group: 'Мониторинг', icon: 'send', label: 'Отправить сводку в Telegram', run: () => api.post('monitor/summary/send').then(() => W.toast('Сводка отправлена', 'ok'), (e) => W.toast(e.message, 'bad')) });
     if (W.filesCommands) list.push(...W.filesCommands());
     if (W.termCommands) list.push(...W.termCommands());
+    if (W.financeCommands) list.push(...W.financeCommands());
     if (W.codeCommands) list.push(...W.codeCommands());
     if (W.vaultCommands) list.push(...W.vaultCommands());
     if (W.notesCommands) list.push(...W.notesCommands());

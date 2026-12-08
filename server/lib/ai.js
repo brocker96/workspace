@@ -10,6 +10,7 @@ import { fail } from './http.js';
 import * as P from './ai-providers.js';
 import { TOOLS, MODULES, byName, isDanger } from './ai-tools.js';
 import { tz } from './todo.js';
+import * as FS from './files.js';
 
 /* ---------- шифрование ключей ---------- */
 const KEY_FILE = path.join(config.dataDir, 'ai.key');
@@ -138,7 +139,7 @@ export function createChat(b = {}, uid = null) {
 }
 const msgView = (m) => ({ id: m.id, role: m.role, provider: m.provider, model: m.model, created: m.created, ...publicContent(m.role, json(m.content, {})) });
 function publicContent(role, c) {
-  if (role === 'assistant') return { text: c.text || '', tools: c.tools || [], stop: c.stop || null, error: c.error || null };
+  if (role === 'assistant') return { text: c.text || '', tools: c.tools || [], stop: c.stop || null, error: c.error || null, ms: c.ms || null };
   if (role === 'tool') return { results: (c.results || []).map((r) => ({ ...r, result: short(r.result, 4000) })) };
   return { text: c.text || '', ctx: c.ctx || null };
 }
@@ -182,11 +183,17 @@ function addMsg(chatId, role, content, prov = '', model = '') {
  */
 function history(chatId) {
   const upto = (chatRow(chatId) || {}).memory_upto || 0;
-  const rows = db.prepare('SELECT id, role, content FROM ai_messages WHERE chat_id = ? AND id >= ? ORDER BY id').all(chatId, upto);
-  const fresh = rows.length - 8; // последние 8 сообщений — целиком
+  const rows = db.prepare('SELECT id, role, content, created FROM ai_messages WHERE chat_id = ? AND id >= ? ORDER BY id').all(chatId, upto);
+  // «старое» считаем от последнего сообщения владельца, а не от числа сообщений: внутри хода начало переписки
+  // не меняется от шага к шагу — и провайдер читает его из кеша, а не заново
+  let cut = rows.length;
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'user') { cut = i; break; }
+  const fresh = cut - 8; // 8 сообщений до последней реплики владельца и весь текущий ход — целиком
   return rows.map((m, i) => {
     const c = json(m.content, {});
     const old = i < fresh;
+    // время — в самом сообщении (а не в системной подсказке, которая иначе меняется каждую минуту и сбивает кеш)
+    if (m.role === 'user' && m.created) c.text = '[' + new Date(m.created).toLocaleString('ru-RU', { timeZone: tz(), weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '] ' + (c.text || '');
     if (m.role === 'user' && c.ctx) c.text = (c.text || '') + '\n\n<context>\n' + short(c.ctx, old ? 3000 : 30000) + '\n</context>';
     if (m.role === 'tool' && old) c.results = (c.results || []).map((r) => ({ ...r, result: short(r.result, 1500) }));
     return { role: m.role, content: c };
@@ -239,19 +246,25 @@ function memText() {
   for (const r of rows) { const l = '- [' + r.id + '] ' + r.text + '\n'; if (n + l.length > 12000) break; out += l; n += l.length; }
   return '\n<память>\n' + out + '</память>';
 }
-function systemPrompt(chat, modules, model) {
+/** карта папок хранилища для ИИ — свежая на каждый ход: чтобы не искать папку обходом по одной */
+async function filesMap() {
+  try { const t = await FS.tree('/', { depth: 3, max: 150 }); return t.tree ? t.tree + (t.truncated ? '\n…(не всё — остальное через files_tree/files_search)' : '') : '(хранилище пустое)'; } catch { return ''; }
+}
+function systemPrompt(chat, modules, model, map = '') {
   const s = raw(), now = new Date();
-  const when = now.toLocaleString('ru-RU', { timeZone: tz(), dateStyle: 'full', timeStyle: 'short' });
+  const when = now.toLocaleString('ru-RU', { timeZone: tz(), dateStyle: 'full' }) + ' (точное время — в скобках у каждого сообщения владельца)';
   return [
     'Ты — ИИ-помощник внутри Workspace: личного рабочего пространства владельца на его собственном сервере.',
     'Разделы: ' + Object.values(MODULES).join(', ') + '. У тебя есть инструменты для действий в разделах: ' + modules.map((m) => MODULES[m]).join(', ') + '.',
     'Делай дело, а не описывай его: если просят создать, найти, изменить, проверить — вызывай инструменты. Сначала смотри (поиск, чтение), потом меняй.',
+    'Скорость важна: делай за минимум шагов. Независимые вызовы отправляй сразу пачкой в одном ответе. Не проверяй то, что и так видно, не ходи по папкам по одной: используй карту папок ниже, files_tree или files_search. Файл пиши сразу по полному пути через files_write — недостающие папки создадутся сами.',
     'Опасные действия (удаление, отправка писем, команды на сервере, перезапуски, перезапись файлов) владелец подтверждает кнопкой — просто вызывай их, когда нужно; если отклонил — не повторяй, спроси, как лучше.',
     'Отвечай на языке собеседника (обычно по-русски), по делу, в markdown (тон и длину ответа задаёт характер ниже, если он есть). Ссылайся на заметки как [[Название]]. Не выдумывай данные — бери из инструментов.',
     'Сейчас: ' + when + ' (' + tz() + ').' + (chat.module ? ' Владелец открыл раздел «' + (MODULES[chat.module] || chat.module) + '».' : ''),
     s.instructions ? '\nПожелания владельца:\n' + s.instructions : '',
     'Память: всё важное и устойчивое о владельце (предпочтения, проекты, договорённости, устройство сервера) сохраняй через memory_save — это увидят все модели во всех чатах; устаревшее — memory_delete. Когда разговор разросся или ушёл в сторону — сам вызывай chat_compact с подробной сводкой: модели может смениться в любой момент, и сводка — её единственная память о начале разговора.',
     memText(),
+    map ? '\n<папки_хранилища>\n' + map + '\n</папки_хранилища>\n(Папки до 3 уровня. Путь пишется от корня: /Папка/Подпапка/файл.txt. Похожее название из просьбы — сопоставь с этой картой сам.)' : '',
     chat.memory ? '\n<сводка_начала_разговора>\n' + chat.memory + '\n</сводка_начала_разговора>\n(Это сжатая ранняя часть этого чата — сообщения до неё модели не передаются, но владелец их видит.)' : '',
     persona(model) ? '\nТвой характер и манера общения (задал владелец для этой модели):\n' + persona(model) : '',
   ].filter(Boolean).join('\n');
@@ -330,19 +343,22 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
     }
     const mods = uid != null ? [] : (s.modules || []).filter((m) => MODULES[m]);
     const list = tools ? TOOLS.filter((t) => mods.includes(t.mod)).map((t) => ({ name: t.name, description: t.d, params: t.params })) : [];
+    // карта папок — один раз на ход (внутри хода ИИ и так видит, что сам создал)
+    const map = uid == null && mods.includes('files') ? await filesMap() : '';
     for (let step = 0; step < 30; step++) {
       emit('step', { step, provider: prov, model: mdl });
       // умная уборка: история не влезает в бюджет — модель сама сжимает раннюю часть в сводку
       const budget = (CONTEXTS[s.context] || CONTEXTS.medium).chars;
-      if (sizeOf((uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl)), history(chat.id)) > budget) {
+      if (sizeOf((uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl, map)), history(chat.id)) > budget) {
         emit('notice', { message: 'Разговор длинный — сжимаю раннюю часть в сводку (переписка остаётся целиком)…' });
         try { if (await compact(chat.id, cr, mdl, { signal: ac.signal })) emit('compact', { upto: chatRow(chat.id).memory_upto }); }
         catch (e) { if (ac.signal.aborted) { emit('stopped', {}); return; } emit('notice', { message: 'Не получилось сжать: ' + e.message }); }
       }
-      let r, part = '';
+      let r, part = '', first = 0;
+      const t0 = Date.now(), mark = () => { if (!first) first = Date.now() - t0; };
       try {
-        r = await P.stream(cr, { model: mdl, system: (uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl)), messages: history(chat.id), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks },
-          { text: (d) => { part += d; emit('text', { d }); }, tool: (name) => emit('tool', { name }) }, ac.signal);
+        r = await P.stream(cr, { model: mdl, system: (uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl, map)), messages: history(chat.id), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks },
+          { text: (d) => { mark(); part += d; emit('text', { d }); }, tool: (name) => { mark(); emit('tool', { name }); } }, ac.signal);
       } catch (e) {
         if (ac.signal.aborted) { if (part) addMsg(chat.id, 'assistant', { text: part, tools: [], stop: 'stopped' }, prov, mdl); emit('stopped', {}); return; }
         addMsg(chat.id, 'assistant', { text: '', error: e.message }, prov, mdl);
@@ -352,7 +368,10 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
       db.prepare('UPDATE ai_chats SET tokens_in = tokens_in + ?, tokens_out = tokens_out + ? WHERE id = ?').run(r.usage.in, r.usage.out, chat.id);
       const stopped = ac.signal.aborted;
       const calls = stopped ? [] : r.tools;
-      addMsg(chat.id, 'assistant', { text: r.text, tools: calls, ...(r.raw && !stopped ? { raw: r.raw } : {}), stop: stopped ? 'stopped' : r.stop }, prov, mdl);
+      // сколько ждали первое слово / весь шаг и сколько прочитано из кеша — видно под ответом
+      const ms = { first: first || Date.now() - t0, total: Date.now() - t0, in: r.usage.in, cached: r.usage.cached || 0 };
+      emit('timing', { step, ...ms });
+      addMsg(chat.id, 'assistant', { text: r.text, tools: calls, ...(r.raw && !stopped ? { raw: r.raw } : {}), stop: stopped ? 'stopped' : r.stop, ms }, prov, mdl);
       if (stopped) { emit('stopped', {}); return; }
       if (r.stop === 'refusal') { emit('notice', { message: 'Модель отказалась отвечать на этот запрос.' }); }
       if (!calls.length) { emit('done', { usage: r.usage }); return; }

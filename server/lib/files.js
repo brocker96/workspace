@@ -281,9 +281,32 @@ export async function writeText(p, text, mtime) {
   return { mtime: (await fsp.stat(a)).mtimeMs };
 }
 
+/* ---------- дерево папок: одним вызовом вместо обхода по одной (для ИИ и подсказок) ---------- */
+export async function tree(from = '/', { depth = 3, files = false, max = 400 } = {}) {
+  const start = await real(from);
+  const lines = [];
+  let more = false;
+  async function walk(dir, level, pad) {
+    if (lines.length >= max) { more = true; return; }
+    let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    ents = ents.filter((e) => !e.name.startsWith(TMP_PREFIX) && !e.name.startsWith('.')).sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name, 'ru'));
+    const dirs = ents.filter((e) => e.isDirectory()), fl = files ? ents.filter((e) => !e.isDirectory()) : [];
+    for (const e of dirs) {
+      if (lines.length >= max) { more = true; return; }
+      lines.push(pad + e.name + '/');
+      if (level < depth) await walk(path.join(dir, e.name), level + 1, pad + '  ');
+    }
+    for (const e of fl.slice(0, 40)) { if (lines.length >= max) { more = true; return; } lines.push(pad + e.name); }
+    if (fl.length > 40) lines.push(pad + '… ещё файлов: ' + (fl.length - 40));
+  }
+  await walk(start, 1, '');
+  return { root: relOf(start), tree: lines.join('\n'), truncated: more };
+}
+
 /* ---------- поиск по имени ---------- */
-export async function search(from, q, limit = 300) {
-  q = String(q || '').trim().toLowerCase();
+const fold = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s_-]+/g, ' ').trim();
+export async function search(from, q, limit = 300, { dirsOnly = false } = {}) {
+  q = fold(q);
   if (q.length < 2) fail(400, 'Минимум 2 символа');
   const start = await real(from);
   const out = [];
@@ -299,7 +322,7 @@ export async function search(from, q, limit = 300) {
       const a = path.join(dir, e.name);
       const isDir = e.isDirectory();
       if (isDir) queue.push(a);
-      if (e.name.toLowerCase().includes(q)) {
+      if ((!dirsOnly || isDir) && fold(e.name).includes(q)) {
         let st = null; try { st = await fsp.stat(a); } catch { continue; }
         out.push({ name: e.name, path: relOf(a), parent: relOf(dir), dir: isDir, size: isDir ? null : st.size, mtime: st.mtimeMs, kind: kindOf(e.name, isDir) });
         if (out.length >= limit) break;

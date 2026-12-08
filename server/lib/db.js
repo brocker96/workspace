@@ -386,6 +386,15 @@ const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN perms TEXT NOT NULL DEFAULT '{}';
    ALTER TABLE ai_chats ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
    CREATE INDEX ai_chats_user ON ai_chats(user_id);`,
+  // финансы: конверты (накопления наличными) и операции; суммы — в копейках, kind 'start' — начальный остаток
+  `CREATE TABLE fin_envelopes (
+     id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'graphite', currency TEXT NOT NULL DEFAULT 'UAH',
+     goal INTEGER NOT NULL DEFAULT 0, in_goal INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0,
+     archived INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+   CREATE TABLE fin_ops (
+     id INTEGER PRIMARY KEY, env_id INTEGER NOT NULL REFERENCES fin_envelopes(id) ON DELETE CASCADE, amount INTEGER NOT NULL,
+     note TEXT NOT NULL DEFAULT '', day TEXT NOT NULL, pair INTEGER, kind TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+   CREATE INDEX fin_ops_env ON fin_ops(env_id, day);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY, ts INTEGER)');
