@@ -48,7 +48,7 @@
     if (!W.user) return W.state.setup ? ['setup'] : ['login'];
     // гость: только разделы, которые ему включил владелец, и свои настройки безопасности
     if (W.isGuest()) {
-      if (parts[0] === 'settings' && (!parts[1] || ['security', 'sessions'].includes(parts[1]))) return ['settings', parts[1]];
+      if (parts[0] === 'settings' && (!parts[1] || ['security', 'sessions', 'notify'].includes(parts[1]))) return ['settings', parts[1]];
       if (!parts.length && W.sees('home')) return ['home'];
       if (parts[0] === 'm' && parts[1] && parts[1] !== 'home' && W.sees(parts[1])) return ['module', parts[1], parts[2]];
       const start = W.startHash().replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -103,10 +103,10 @@
     const title = h('h1');
     const mTitle = h('h1');
     const aiBtn = (cls) => !W.can('ai', 'chat') ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'ИИ', title: 'ИИ — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
-    const topbar = h('header.topbar', title, h('div.spacer'), aiBtn(),
+    const topbar = h('header.topbar', title, h('div.spacer'), aiBtn(), W.bellButton ? W.bellButton() : null,
       h('button.icon-btn', { type: 'button', 'aria-label': 'Поиск', onclick: () => W.palette() }, icon('search')),
       h('a.icon-btn', { href: '#/settings', 'aria-label': 'Настройки' }, icon('settings')));
-    const mTop = h('header.m-top', h('a', { href: W.startHash(), 'aria-label': 'Главная' }, W.logo(false, '')), mTitle, aiBtn('.m'),
+    const mTop = h('header.m-top', h('a', { href: W.startHash(), 'aria-label': 'Главная' }, W.logo(false, '')), mTitle, aiBtn('.m'), W.bellButton ? W.bellButton('.m') : null,
       h('button.icon-btn', { type: 'button', 'aria-label': 'Аккаунт', onclick: userMenu }, h('div.avatar', { style: { width: '30px', height: '30px', fontSize: '13px' } }, W.user.username.slice(0, 1))));
 
     const tab = (id, ic, label, href, extra) => h('a.tab' + (extra || ''), { href, dataset: { id } }, extra ? h('span.bubble', icon(ic)) : icon(ic), h('span', label));
@@ -132,6 +132,7 @@
     addEventListener('scroll', onScroll, { passive: true });
     shell = { main, view: main.querySelector('.view'), title, mTitle, side, tabs, wtabs };
     if (W.refreshMonitorBadge) W.refreshMonitorBadge();
+    if (W.notifyStart) W.notifyStart();
   }
   function moreSheet() {
     const body = h('div.tiles', { style: { gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px' } },
@@ -268,6 +269,7 @@
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
     if (W.ai && W.ai.closeDrawer) W.ai.closeDrawer();
+    if (W.notifyStop) W.notifyStop();
     try { await api.post('logout'); } catch { /* всё равно выходим */ }
     W.user = null; shell = null; destroyAll(); T.loaded = false;
     try { localStorage.removeItem('ws:tabs2'); } catch { /* */ }
@@ -280,6 +282,7 @@
     if (W.vaultLock) W.vaultLock(true);
     if (W.termReset) W.termReset();
     if (W.codeReset) W.codeReset();
+    if (W.notifyStop) W.notifyStop();
     W.user = null; shell = null; destroyAll(); T.loaded = false;
     W.toast('Сессия закончилась — войди снова', 'bad');
     render();

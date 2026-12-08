@@ -194,6 +194,8 @@ export async function guard(ctx, route) {
   if (own.includes(route)) return;
   const u = ctx.user;
   if (route === 'GET /api/prefs') return;
+  // уведомления у каждого свои (notify.js разделяет по пользователю)
+  if (route.split(' ')[1].startsWith('/api/notify')) return;
   if (VPN.has(route)) { if (!has(u, 'vpn', 'admin') && !guestVpn(u.user_id)) fail(403, 'Владелец не выдал тебе VPN', 'forbidden'); return; }
   if (route.startsWith('GET /api/vpn') || route.split(' ')[1].startsWith('/api/vpn')) { if (has(u, 'vpn', 'admin')) return; fail(403, 'Нет прав: управление VPN', 'forbidden'); }
   if (MAIL.has(route)) { if (!has(u, 'mail', 'admin') && !guestMail(u.user_id)) fail(403, 'Владелец не выдал тебе почту', 'forbidden'); return; }

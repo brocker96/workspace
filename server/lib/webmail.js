@@ -313,37 +313,70 @@ export function setNotify(boxId, on) {
   setSetting('mail.notify', [...l]);
 }
 const lastUid = new Map(); // boxId → uidNext при прошлой проверке
+const unseen = new Map(); // boxId → непрочитанных во «Входящих»
+/** непрочитанные во «Входящих» у ящиков пользователя (владелец — свои ящики, гость — выданные ему) */
+export function unseenFor(uid = null) {
+  let n = 0;
+  for (const [id, c] of unseen) { let b; try { b = M.mailboxOf(id); } catch { continue; } if (b.active && (b.user_id ?? null) === uid) n += c; }
+  return n;
+}
 let polling = false;
+/** проверить один ящик: новые письма → уведомление (и в Telegram, если включено), счётчик непрочитанных */
+async function pollBox(box, tgOn) {
+  const cl = await client(box);
+  // если папка открыта в этом соединении, Dovecot отвечает на STATUS по её снимку — NOOP подтягивает новые письма
+  if (cl.mailbox) await cl.noop();
+  const st = await cl.status('INBOX', { uidNext: true, unseen: true });
+  const changed = unseen.get(box.id) !== (st.unseen || 0);
+  unseen.set(box.id, st.unseen || 0);
+  const prev = lastUid.get(box.id);
+  lastUid.set(box.id, st.uidNext);
+  if (prev == null || st.uidNext <= prev) return changed;
+  const items = [];
+  await withFolder(box, 'INBOX', async (c) => {
+    for await (const m of c.fetch(prev + ':*', { uid: true, envelope: true, flags: true }, { uid: true })) if (m.uid >= prev && !m.flags.has('\\Seen')) items.push(m);
+  });
+  if (!items.length) return changed;
+  const who = (m) => { const f = (m.envelope.from || [])[0] || {}; return { name: f.name || f.address || '?', addr: f.address || '' }; };
+  const subj = (m) => (m.envelope.subject || '(без темы)').slice(0, 150);
+  const N = await import('./notify.js');
+  const one = items.length === 1 ? items[0] : null;
+  await N.notify({ user: box.user_id ?? null, mod: 'mail', level: 'info', tag: 'mail:' + box.id,
+    title: one ? '✉️ ' + who(one).name : '✉️ Новых писем: ' + items.length,
+    body: one ? subj(one) + '\n' + box.display : items.slice(0, 4).map((m) => who(m).name + ' — ' + subj(m)).join('\n') + (items.length > 4 ? '\n…и ещё ' + (items.length - 4) : '') + '\n' + box.display,
+    url: '#/m/mail?box=' + box.id + (one ? '&uid=' + one.uid : '') });
+  if (tgOn) {
+    const url = config.domain ? 'https://' + config.domain + '/#/m/mail' : null;
+    const lines = items.slice(0, 5).map((m) => { const f = who(m); return '• <b>' + tg.esc(f.name) + '</b>' + (f.addr && f.addr !== f.name ? ' <i>' + tg.esc(f.addr) + '</i>' : '') + '\n  ' + tg.esc(subj(m)); });
+    const more = items.length > 5 ? '\n…и ещё ' + (items.length - 5) : '';
+    await notify('📬 <b>' + (items.length === 1 ? 'Новое письмо' : 'Новых писем: ' + items.length) + '</b> → ' + tg.esc(box.display) + '\n\n' + lines.join('\n') + more,
+      { app: false, silent: inQuiet(), buttons: url ? [[{ text: 'Открыть почту', url }]] : undefined });
+  }
+  return true;
+}
 export async function poll() {
   if (polling || !M.enabled()) return;
   polling = true;
+  let changed = false;
   try {
-    const ids = notifyBoxes();
-    for (const id of ids) {
-      let box; try { box = M.mailboxOf(id); } catch { continue; }
-      if (!box.active) continue;
-      try {
-        const cl = await client(box);
-        const st = await cl.status('INBOX', { uidNext: true });
-        const prev = lastUid.get(id);
-        lastUid.set(id, st.uidNext);
-        if (prev == null || st.uidNext <= prev) continue;
-        const items = [];
-        await withFolder(box, 'INBOX', async (c) => {
-          for await (const m of c.fetch(prev + ':*', { uid: true, envelope: true, flags: true }, { uid: true })) if (m.uid >= prev && !m.flags.has('\\Seen')) items.push(m);
-        });
-        if (!items.length) continue;
-        const url = config.domain ? 'https://' + config.domain + '/#/m/mail' : null;
-        const lines = items.slice(0, 5).map((m) => {
-          const f = (m.envelope.from || [])[0] || {};
-          return '• <b>' + tg.esc(f.name || f.address || '?') + '</b>' + (f.name && f.address ? ' <i>' + tg.esc(f.address) + '</i>' : '') + '\n  ' + tg.esc((m.envelope.subject || '(без темы)').slice(0, 150));
-        });
-        const more = items.length > 5 ? '\n…и ещё ' + (items.length - 5) : '';
-        await notify('📬 <b>' + (items.length === 1 ? 'Новое письмо' : 'Новых писем: ' + items.length) + '</b> → ' + tg.esc(box.display) + '\n\n' + lines.join('\n') + more,
-          { silent: inQuiet(), buttons: url ? [[{ text: 'Открыть почту', url }]] : undefined });
-      } catch (e) { /* ящик недоступен — попробуем в следующий раз */ }
+    const tgOn = new Set(notifyBoxes());
+    for (const box of M.overview().mailboxes) {
+      if (!box.active) { if (unseen.delete(box.id)) changed = true; continue; }
+      try { if (await pollBox(box, tgOn.has(box.id))) changed = true; } catch { /* ящик недоступен — попробуем в следующий раз */ }
     }
   } finally { polling = false; }
+  if (changed) { const N = await import('./notify.js'); N.refreshAllBadges(); }
+}
+/** прочитал/переложил/удалил — пересчитать непрочитанные этого ящика сразу, без ожидания опроса */
+export async function poke(boxId) {
+  try {
+    const box = M.mailboxOf(boxId), cl = await client(box);
+    if (cl.mailbox) await cl.noop();
+    const st = await cl.status('INBOX', { unseen: true });
+    if (unseen.get(box.id) === (st.unseen || 0)) return;
+    unseen.set(box.id, st.unseen || 0);
+    const N = await import('./notify.js'); N.refreshBadges(box.user_id ?? null);
+  } catch { /* не страшно — поправит опрос */ }
 }
 let pollTimer = null;
 export function startWebmail() {

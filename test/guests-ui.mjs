@@ -101,7 +101,7 @@ try {
   }
   await gp.goto(BASE + '/#/settings/security');
   await gp.getByRole('heading', { name: 'Аккаунт' }).waitFor();
-  ok(await gp.locator('.s-nav a').count() === 2, 'настройки гостя: только «Безопасность» и «Сессии»');
+  ok(await gp.locator('.s-nav a').count() === 3 && await gp.locator('.s-nav a', { hasText: 'Уведомления' }).count() === 1, 'настройки гостя: только «Безопасность», «Сессии» и свои «Уведомления»');
   await gshot('g8-guest-account');
   // Ctrl+K
   await gp.goto(BASE + '/#/m/servers');

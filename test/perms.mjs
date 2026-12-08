@@ -77,7 +77,7 @@ try {
   const leaks = [];
   for (const [m, p] of routes) {
     const key = m + ' ' + p;
-    if (OPEN.has(key)) continue;
+    if (OPEN.has(key) || p.startsWith('/api/notify')) continue; // уведомления у каждого свои — проверяет test/notify.mjs
     const url = p.slice(5).replace(/:(\w+)/g, '1');
     const x = await g.api(m, url, m === 'GET' ? undefined : {});
     // 401 — публичный маршрут, который сам требует вход владельца/токен; 400/404 до прав — только у публичных

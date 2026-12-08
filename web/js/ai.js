@@ -349,6 +349,8 @@
       } finally {
         if (raf) cancelAnimationFrame(raf);
         S.busy = false; S.ac = null;
+        // ответ пришёл, пока смотрел в другую вкладку или окно — системное уведомление
+        if (document.hidden && W.notifyLocal) W.notifyLocal({ mod: 'ai', title: pend ? '✨ ИИ ждёт подтверждения' : '✨ ИИ ответил', body: ((cur && cur.text) || '').replace(/[#*_`>]/g, '').trim().slice(0, 160), url: location.hash, tag: 'ai:' + (S.chat && S.chat.id) });
         await reload();
         if (pend) scroll(true);
         dispatchChanged();

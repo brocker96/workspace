@@ -148,8 +148,12 @@ try {
   ok((await api('GET', 'mail/web')).boxes.find((b) => b.id === YOU).notify, 'уведомления для you@ включены');
   await sleep(1500); // первая проверка запоминает, с какого письма считать
   await smtp.sendMail({ from: 'Банк <bank@example.test>', to: 'you@example.test', subject: 'Код <123456>', text: 'x' });
-  const n = await waitFor(() => sent.find((x) => /Новое письмо/.test(x.text)), 'уведомление');
+  const n = await waitFor(() => sent.find((x) => /Новое письмо/.test(x.text) && /Банк/.test(x.text)), 'уведомление').catch((e) => { console.log('SENT', JSON.stringify(sent.map((x) => x.text))); throw e; }); // ящики опрашиваются все — в Telegram может уйти и письмо, пришедшее до включения
   ok(/you@example\.test/.test(n.text) && /Банк/.test(n.text) && /Код &lt;123456&gt;/.test(n.text), 'Telegram: кому, от кого, тема (HTML экранирован)');
+  const feed = await api('GET', 'notify');
+  const mailN = feed.items.find((x) => x.mod === 'mail' && /Банк/.test(x.title));
+  ok(mailN && /Код <123456>/.test(mailN.body) && mailN.url === '#/m/mail?box=' + YOU + '&uid=' + mailN.url.split('uid=')[1] && !mailN.read, 'колокольчик: «✉️ Банк», тема, ссылка прямо на письмо');
+  ok(feed.badges.mail >= 1, 'счётчик непрочитанных на «Почте»: ' + feed.badges.mail);
   const before = sent.length;
   await sleep(1600);
   ok(sent.length === before, 'одно письмо — одно уведомление');

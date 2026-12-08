@@ -20,17 +20,18 @@ function device(ua) {
   const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'браузер';
   return br + ', ' + os;
 }
-function loginAlert(kind, ctx, extra = '') {
+function loginAlert(kind, ctx, extra = '', quiet = false) {
   const when = new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
   const text = (kind === 'ok' ? '🔐 <b>Вход в Workspace</b>' : '⚠️ <b>Неудачный вход в Workspace</b>') +
     '\n' + tg.esc(device(ctx.ua)) + ' · <code>' + tg.esc(ctx.ip) + '</code>\n' + when + (extra ? '\n' + tg.esc(extra) : '');
-  notify(text).catch(() => {});
+  notify(text, { mod: 'security', level: kind === 'ok' ? 'info' : 'warn', url: '#/settings/sessions', quiet }).catch(() => {});
 }
 export function startSession(ctx, user) {
   const token = A.createSession(user.id, ctx.ip, ctx.ua);
   ctx.setCookie(A.sessionCookie(token, config.sessionMaxDays * 86400));
   logEvent('login', { ip: ctx.ip, ua: ctx.ua, detail: user.role === 'guest' ? 'гость ' + user.username : null });
-  loginAlert('ok', ctx, user.role === 'guest' ? 'Гость: ' + user.username : '');
+  // свой вход — в историю тихо (ты и так здесь), вход гостя — владельцу обычным уведомлением
+  loginAlert('ok', ctx, user.role === 'guest' ? 'Гость: ' + user.username : '', user.role !== 'guest');
 }
 
 export { device };
@@ -159,7 +160,7 @@ export function registerApi(r) {
     db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(A.hashPassword(ctx.body.next), u.id);
     const n = db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(u.id, ctx.user.id).changes;
     logEvent('password-changed', { ip: ctx.ip, ua: ctx.ua });
-    notify('🔑 <b>Пароль Workspace изменён</b>' + (n ? '\nЗакрыто других сессий: ' + n : '')).catch(() => {});
+    notify('🔑 <b>Пароль Workspace изменён</b>' + (n ? '\nЗакрыто других сессий: ' + n : ''), { mod: 'security', level: 'warn', url: '#/settings/security' }).catch(() => {});
     return { ok: true, closed: n };
   });
   r.post('/api/me/recovery', (ctx) => {
@@ -194,7 +195,7 @@ export function registerApi(r) {
   r.post('/api/settings/telegram/test', async () => {
     if (!telegramReady()) fail(400, 'Сначала впиши TELEGRAM_BOT_TOKEN в конфиг сервера и перезапусти Workspace');
     if (!telegramChats().length) fail(400, 'Добавь хотя бы один chat ID');
-    const r2 = await notify('✅ <b>Workspace на связи</b>\nОповещения будут приходить сюда.');
+    const r2 = await notify('✅ <b>Workspace на связи</b>\nОповещения будут приходить сюда.', { app: false });
     if (!r2.sent) fail(502, 'Не отправилось: ' + (r2.errors || []).join('; ') + '. Напиши боту /start и проверь chat ID');
     return r2;
   });

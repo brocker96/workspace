@@ -8,6 +8,7 @@
     ['security', 'Безопасность', 'shieldCheck'],
     ['access', 'Доступ', 'shield'],
     ['sessions', 'Сессии', 'monitor'],
+    ['notify', 'Уведомления', 'bell'],
     ['guests', 'Гости', 'user'],
     ['telegram', 'Telegram', 'send'],
     ['log', 'Журнал', 'clock'],
@@ -434,11 +435,11 @@
     ];
   }
 
-  const BUILD = { security, access, sessions, guests, telegram, log, about };
+  const BUILD = { security, access, sessions, notify: () => W.notifySettings(), guests, telegram, log, about };
 
   W.views.settings = function (tab) {
     const guest = W.isGuest();
-    const tabs = guest ? TABS.filter(([id]) => id === 'security' || id === 'sessions') : TABS;
+    const tabs = guest ? TABS.filter(([id]) => id === 'security' || id === 'sessions' || id === 'notify') : TABS;
     tab = BUILD[tab] && tabs.some(([id]) => id === tab) ? tab : 'security';
     const page = h('div.page');
     page.appendChild(h('div.hero', h('div', h('h2', guest ? 'Аккаунт' : 'Настройки'), h('p', guest ? 'Пароль, 2FA и сессии твоего гостевого аккаунта' : 'Безопасность аккаунта, гости, Telegram и сведения о сервере'))));

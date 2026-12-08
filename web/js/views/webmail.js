@@ -65,9 +65,13 @@
           h('button.btn.primary', { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), 'Открыть «Управление»')));
         return;
       }
-      const saved = +localStorage.getItem('ws:mailBox');
+      // из уведомления: #/m/mail?box=3&uid=42 — нужный ящик и сразу письмо
+      const qp = new URLSearchParams(location.hash.split('?')[1] || '');
+      const saved = +qp.get('box') || +localStorage.getItem('ws:mailBox');
       S.box = S.boxes.find((b) => b.id === saved) || S.boxes[0];
+      if (+qp.get('box') === S.box.id) localStorage.setItem('ws:mailBox', S.box.id);
       await openFolder('INBOX');
+      if (+qp.get('uid') && +qp.get('box') === S.box.id) openMsg(+qp.get('uid'));
     }
     async function loadFolders() {
       try { S.folders = (await api.get(base() + '/folders')).folders; } catch (e) { W.toast(e.message, 'bad'); }
@@ -91,9 +95,12 @@
     async function refresh() {
       if (!S.box || document.hidden || document.querySelector('.overlay')) return;
       const keep = S.page; S.page = 1;
-      await loadFolders();
-      try { const r = await api.get(base() + '/messages' + q('&page=1' + (S.q ? '&q=' + enc(S.q) : '') + (S.unread ? '&unread=1' : ''))); if (keep === 1) { S.list = r; renderList(); } } catch { /* следующая попытка */ }
+      // пока ждали ответа, могли уйти в другую папку/ящик или поменять поиск — тогда старый ответ выбрасываем
+      const was = [S.box && S.box.id, S.folder, S.q, S.unread].join('\u0000'), same = () => [S.box && S.box.id, S.folder, S.q, S.unread].join('\u0000') === was;
+      const url = base() + '/messages' + q('&page=1' + (S.q ? '&q=' + enc(S.q) : '') + (S.unread ? '&unread=1' : ''));
       S.page = keep;
+      await loadFolders();
+      try { const r = await api.get(url); if (keep === 1 && S.page === 1 && same()) { S.list = r; renderList(); } } catch { /* следующая попытка */ }
     }
 
     /* ---------- слева: ящик, «Написать», папки ---------- */
@@ -335,6 +342,9 @@
 
     start();
     timer = setInterval(refresh, 30000);
-    return { el: page, title: 'Почта', destroy: () => { clearInterval(timer); if (W.aiCtx) delete W.aiCtx.mail; }, onShow: () => { if (S.box) refresh(); } };
+    // новое письмо — список обновляется сразу, без ожидания
+    const onNote = (e) => { if (e.detail && e.detail.type === 'n' && e.detail.n.mod === 'mail') { S.dirty = true; if (W.isActivePane(page)) refresh(); } };
+    addEventListener('ws:notify', onNote);
+    return { el: page, title: 'Почта', destroy: () => { clearInterval(timer); removeEventListener('ws:notify', onNote); if (W.aiCtx) delete W.aiCtx.mail; }, onShow: () => { if (S.box) refresh(); } };
   };
 })();

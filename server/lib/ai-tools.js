@@ -152,7 +152,7 @@ export const TOOLS = [
   { name: 'service_restart', mod: 'monitor', d: 'Перезапустить сервис из проверок.', p: { id: n('id проверки-сервиса') }, req: ['id'], danger: true, run: (a) => MON.serviceRestart(a.id) },
   { name: 'shell', mod: 'monitor', d: 'Выполнить команду bash на сервере от отдельного пользователя-раннера (без root, в его домашней папке). Для диагностики, сборки, скриптов. Ограничение — 2 минуты.', p: { command: s('команда'), cwd: s('папка, по умолчанию домашняя') }, req: ['command'], danger: true,
     run: async (a) => { const r = await R.exec(['bash', '-lc', a.command], a.cwd || R.runnerHome(), { timeout: 120000, max: 200000 }); return { code: r.code, output: r.out.slice(-30000) }; } },
-  { name: 'telegram_send', mod: 'monitor', d: 'Отправить сообщение себе в Telegram.', p: { text: s('текст (можно <b>, <i>, <code>)') }, req: ['text'], run: async (a) => { await tg.notify(a.text); return { ok: true }; } },
+  { name: 'telegram_send', mod: 'monitor', d: 'Отправить сообщение себе в Telegram.', p: { text: s('текст (можно <b>, <i>, <code>)') }, req: ['text'], run: async (a) => { await tg.notify(a.text, { app: false }); return { ok: true }; } },
 
   /* ---------- игровые серверы и базы ---------- */
   { name: 'servers_list', mod: 'servers', d: 'Серверы (Minecraft и др.) и базы данных: состояние, порты, онлайн.', p: {}, run: () => SRV.list() },

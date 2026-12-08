@@ -48,16 +48,16 @@ export function registerMail(r) {
   });
   r.get('/api/mail/web/:box/folders', async (ctx) => ({ folders: await WM.folders(box(ctx)) }));
   r.get('/api/mail/web/:box/messages', async (ctx) => WM.messages(box(ctx), { folder: folder(ctx), page: ctx.query.get('page'), q: ctx.query.get('q'), unread: ctx.query.get('unread') === '1' }));
-  r.get('/api/mail/web/:box/message/:uid', async (ctx) => WM.message(box(ctx), folder(ctx), uid(ctx)));
+  r.get('/api/mail/web/:box/message/:uid', async (ctx) => { const m = await WM.message(box(ctx), folder(ctx), uid(ctx)); WM.poke(+ctx.params.box); return m; });
   r.get('/api/mail/web/:box/html/:uid', async (ctx) => { await WM.html(box(ctx), folder(ctx), uid(ctx), ctx.query.get('images') === '1', ctx.res); });
   r.get('/api/mail/web/:box/att/:uid/:i', async (ctx) => { await WM.attachment(box(ctx), folder(ctx), uid(ctx), +ctx.params.i, ctx.res); });
   r.get('/api/mail/web/:box/raw/:uid', async (ctx) => { await WM.raw(box(ctx), folder(ctx), uid(ctx), ctx.res); });
-  r.post('/api/mail/web/:box/flags', async (ctx) => { await WM.flags(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
-  r.post('/api/mail/web/:box/move', async (ctx) => { await WM.move(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
-  r.post('/api/mail/web/:box/spam', async (ctx) => WM.spam(box(ctx), folder(ctx), ctx.body));
+  r.post('/api/mail/web/:box/flags', async (ctx) => { await WM.flags(box(ctx), folder(ctx), ctx.body); WM.poke(+ctx.params.box); return { ok: true }; });
+  r.post('/api/mail/web/:box/move', async (ctx) => { await WM.move(box(ctx), folder(ctx), ctx.body); WM.poke(+ctx.params.box); return { ok: true }; });
+  r.post('/api/mail/web/:box/spam', async (ctx) => { const x = await WM.spam(box(ctx), folder(ctx), ctx.body); WM.poke(+ctx.params.box); return x; });
   // новый пароль для почтовой программы на телефоне — показывается один раз (и владельцу, и гостю для своего ящика)
   r.post('/api/mail/web/:box/password', async (ctx) => { const b = box(ctx); WM.drop(b.id); const r2 = await M.updateMailbox(b.id, { reset: true }, meta(ctx)); return { password: r2.password, addr: b.display, client: M.clientSettings() }; });
-  r.post('/api/mail/web/:box/delete', async (ctx) => { await WM.remove(box(ctx), folder(ctx), ctx.body); return { ok: true }; });
+  r.post('/api/mail/web/:box/delete', async (ctx) => { await WM.remove(box(ctx), folder(ctx), ctx.body); WM.poke(+ctx.params.box); return { ok: true }; });
   r.post('/api/mail/web/:box/send', async (ctx) => WM.send(box(ctx), ctx.body), BIG);
   r.post('/api/mail/web/:box/draft', async (ctx) => WM.saveDraft(box(ctx), ctx.body), BIG);
   r.get('/api/mail/web/:box/draft/:uid', async (ctx) => WM.draft(box(ctx), uid(ctx)));
