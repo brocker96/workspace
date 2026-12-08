@@ -98,9 +98,9 @@
     const cpu = card('cpu', 'Процессор'), mem = card('memory', 'Память'), net = card('net', 'Сеть'), disk = card('disk', 'Диск');
     grid.append(cpu.el, mem.el, net.el, disk.el);
     const leg = (items) => items.map(([c, t]) => h('span', h('i', { style: { background: c } }), t));
-    cpu.legend.append(...leg([['#3b82f6', 'среднее'], ['#a78bfa', 'пик']]));
+    cpu.legend.append(...leg([['#ececec', 'среднее'], ['#a78bfa', 'пик']]));
     mem.legend.append(...leg([['#22d3ee', 'RAM'], ['#f472b6', 'swap']]));
-    net.legend.append(...leg([['#60a5fa', 'вход'], ['#34d399', 'выход']]));
+    net.legend.append(...leg([['#ececec', 'вход'], ['#34d399', 'выход']]));
 
     let liveMode = false;
     async function load() {
@@ -115,12 +115,12 @@
       }
       const t = s.map((x) => x[0]);
       const pctF = (v) => Math.round(v * 100) + '%';
-      cpu.box.replaceChildren(W.chart({ times: t, max: 1, yFmt: pctF, lines: [{ values: s.map((x) => x[2]), color: '#a78bfa', label: 'пик', fill: false, width: 1.2, opacity: 0.7 }, { values: s.map((x) => x[1]), color: '#3b82f6', label: 'CPU' }] }));
+      cpu.box.replaceChildren(W.chart({ times: t, max: 1, yFmt: pctF, lines: [{ values: s.map((x) => x[2]), color: '#a78bfa', label: 'пик', fill: false, width: 1.2, opacity: 0.7 }, { values: s.map((x) => x[1]), color: '#ececec', label: 'CPU' }] }));
       mem.box.replaceChildren(W.chart({ times: t, max: 1, yFmt: pctF, lines: [{ values: s.map((x) => x[3]), color: '#22d3ee', label: 'RAM' }, { values: s.map((x) => x[4]), color: '#f472b6', label: 'swap', fill: false, width: 1.3 }] }));
       const bps = (v) => W.bytes(v) + '/с';
-      net.box.replaceChildren(W.chart({ times: t, yFmt: bps, lines: [{ values: s.map((x) => x[8]), color: '#60a5fa', label: 'вход' }, { values: s.map((x) => x[9]), color: '#34d399', label: 'выход', fill: false }] }));
+      net.box.replaceChildren(W.chart({ times: t, yFmt: bps, lines: [{ values: s.map((x) => x[8]), color: '#ececec', label: 'вход' }, { values: s.map((x) => x[9]), color: '#34d399', label: 'выход', fill: false }] }));
       const total = s.reduce((a, x) => Math.max(a, x[7] || 0), 0);
-      disk.box.replaceChildren(W.chart({ times: t, max: total || undefined, yFmt: (v) => W.bytes(v, 0), lines: [{ values: s.map((x) => x[6]), color: '#38bdf8', label: 'занято' }] }));
+      disk.box.replaceChildren(W.chart({ times: t, max: total || undefined, yFmt: (v) => W.bytes(v, 0), lines: [{ values: s.map((x) => x[6]), color: '#ececec', label: 'занято' }] }));
       const last = s[s.length - 1];
       if (last) {
         cpu.val.replaceChildren(String(Math.round(last[1] * 100)), h('small', '%'));

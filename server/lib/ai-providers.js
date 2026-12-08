@@ -35,11 +35,12 @@ const FALLBACK_MODELS = /^claude-(fable-5-[12]|opus-5-5|opus-5$|sonnet-5-5)/;
 class ProviderError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
 const human = (status, body) => {
   let msg = '';
-  try { const j = JSON.parse(body); msg = (j.error && (j.error.message || j.error)) || j.message || ''; } catch { msg = body.slice(0, 300); }
+  // Gemini (OpenAI-совместимый адрес) отдаёт ошибку массивом: [{ error: { message } }]
+  try { let j = JSON.parse(body); if (Array.isArray(j)) j = j[0] || {}; msg = (j.error && (j.error.message || j.error)) || j.message || ''; } catch { msg = body.slice(0, 300); }
   if (typeof msg !== 'string') msg = JSON.stringify(msg).slice(0, 300);
   if (status === 401 || status === 403) return 'Ключ не подходит (' + status + '): ' + msg;
   if (status === 429) return 'Лимит запросов или денег на счёте (429): ' + msg;
-  if (status === 404) return 'Модель или адрес не найдены (404): ' + msg;
+  if (status === 404) return 'Модель или адрес не найдены (404)' + (msg ? ': ' + msg : '') + '. Выбери обычную чат-модель — например, gemini-2.5-flash, gpt-5-mini или claude-sonnet-5-5';
   return 'Ошибка провайдера (' + status + '): ' + msg;
 };
 
@@ -209,6 +210,9 @@ async function streamOpenAI(base, p, req, on, signal) {
   return { text, tools, stop: stop === 'tool_calls' ? 'tool_use' : stop === 'length' ? 'max_tokens' : stop, usage };
 }
 
+// модели, с которыми нельзя переписываться (картинки, звук, эмбеддинги, поиск по документам…) — в список не показываем
+// (своё название по-прежнему можно вписать вручную)
+const NOT_CHAT = /(^aqa$|embed|^text-embedding|tts|whisper|transcribe|dall-e|^gpt-image|imagen|^veo|lyria|moderation|native-audio|audio-preview|realtime|computer-use|deep-research|-image(-|$)|^omni-moderation|^babbage|^davinci|robotics)/i;
 /** список моделей у провайдера — заодно проверка ключа */
 export async function models(p, signal) {
   const def = PROVIDERS[p.id] || PROVIDERS.custom;
@@ -219,7 +223,7 @@ export async function models(p, signal) {
   const res = await fetch(base + (anth ? '/v1/models?limit=100' : '/models'), { headers, signal: signal || AbortSignal.timeout(15000) });
   if (!res.ok) throw new ProviderError(human(res.status, await res.text()), res.status);
   const j = await res.json();
-  const list = (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter(Boolean);
+  const list = (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter((id) => id && !NOT_CHAT.test(id));
   return [...new Set(list)].sort((a, b) => a.localeCompare(b)).slice(0, 500);
 }
 export { ProviderError };

@@ -24,8 +24,8 @@
     let html = '<defs>';
     lines.forEach((l, k) => { html += '<linearGradient id="cg' + id + k + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + l.color + '" stop-opacity=".32"/><stop offset="1" stop-color="' + l.color + '" stop-opacity="0"/></linearGradient>'; });
     html += '</defs>';
-    for (let g = 1; g <= 3; g++) html += '<line x1="0" x2="' + VW + '" y1="' + (VH * g / 4).toFixed(1) + '" y2="' + (VH * g / 4).toFixed(1) + '" stroke="rgba(140,170,255,.07)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>';
-    html += '<line x1="0" x2="' + VW + '" y1="' + VH + '" y2="' + VH + '" stroke="rgba(140,170,255,.12)" vector-effect="non-scaling-stroke"/>';
+    for (let g = 1; g <= 3; g++) html += '<line x1="0" x2="' + VW + '" y1="' + (VH * g / 4).toFixed(1) + '" y2="' + (VH * g / 4).toFixed(1) + '" stroke="rgba(255,255,255,.06)" stroke-dasharray="4 6" vector-effect="non-scaling-stroke"/>';
+    html += '<line x1="0" x2="' + VW + '" y1="' + VH + '" y2="' + VH + '" stroke="rgba(255,255,255,.12)" vector-effect="non-scaling-stroke"/>';
     lines.forEach((l, k) => {
       // отрезки без null
       const segs = []; let cur = [];

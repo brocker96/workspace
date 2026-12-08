@@ -132,7 +132,7 @@
   const ringSvg = (left, period) => {
     const p = left / period, r = 9, c = 2 * Math.PI * r;
     const el = h('span.v-ring' + (left <= 5 ? '.soon' : ''));
-    el.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="' + r + '" fill="none" stroke="rgba(150,180,255,.15)" stroke-width="2.5"/><circle cx="12" cy="12" r="' + r + '" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="' + (c * p).toFixed(2) + ' ' + c.toFixed(2) + '" transform="rotate(-90 12 12)"/></svg><b>' + left + '</b>';
+    el.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="' + r + '" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="2.5"/><circle cx="12" cy="12" r="' + r + '" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="' + (c * p).toFixed(2) + ' ' + c.toFixed(2) + '" transform="rotate(-90 12 12)"/></svg><b>' + left + '</b>';
     return el;
   };
   const fmtCode = (c) => (c.length === 6 ? c.slice(0, 3) + ' ' + c.slice(3) : c.length === 8 ? c.slice(0, 4) + ' ' + c.slice(4) : c);

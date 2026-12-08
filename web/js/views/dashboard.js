@@ -57,7 +57,7 @@
     const net = metricCard('net', 'Сеть');
     page.appendChild(h('div.glass.card', { style: { padding: '16px 16px 16px' } }, head,
       h('div.grid.g4', cpu.el, mem.el, disk.el, net.el)));
-    [cpu, mem, disk, net].forEach((c) => { c.el.classList.remove('glass'); c.el.style.background = 'rgba(3,6,16,.45)'; c.el.style.border = '1px solid var(--line)'; c.el.style.borderRadius = '14px'; });
+    [cpu, mem, disk, net].forEach((c) => { c.el.classList.remove('glass'); c.el.style.background = 'rgba(10,10,11,.45)'; c.el.style.border = '1px solid var(--line)'; c.el.style.borderRadius = '4px'; });
 
     function paint(s) {
       hostLine.textContent = s.hostname + ' · ' + s.os + ' · аптайм ' + W.duration(s.uptime);
@@ -70,7 +70,7 @@
       mem.val.replaceChildren(String(W.pct(mp)), h('small', '%'));
       mem.sub.textContent = W.bytes(s.mem.used) + ' из ' + W.bytes(s.mem.total) + (s.mem.swapTotal ? ' · swap ' + W.bytes(s.mem.swapUsed) : '');
       mem.badge.textContent = W.bytes(s.mem.total - s.mem.used) + ' своб.'; mem.badge.className = 'badge ' + (tone(mp) || 'ok');
-      mem.foot.replaceChildren(W.sparkline(hist.map((x) => x[2]), { id: 'mem', color: '#22d3ee' }));
+      mem.foot.replaceChildren(W.sparkline(hist.map((x) => x[2]), { id: 'mem', color: '#a3a3a3' }));
       if (s.disk) {
         const dp = s.disk.used / s.disk.total;
         disk.val.replaceChildren(String(W.pct(dp)), h('small', '%'));
@@ -82,7 +82,7 @@
       net.sub.textContent = '↓ ' + W.bytes(s.net.rx) + '/с · ↑ ' + W.bytes(s.net.tx) + '/с';
       net.badge.textContent = 'вход'; net.badge.className = 'badge blue';
       const mx = Math.max(1, ...hist.map((x) => x[3]));
-      net.foot.replaceChildren(W.sparkline(hist.map((x) => x[3] / mx), { id: 'net', color: '#60a5fa' }));
+      net.foot.replaceChildren(W.sparkline(hist.map((x) => x[3] / mx), { id: 'net', color: '#a3a3a3' }));
     }
     let timer = null;
     const load = () => api.get('system').then(paint).catch(() => { hostLine.textContent = 'сервер не ответил'; });
