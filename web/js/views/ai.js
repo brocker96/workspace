@@ -1,6 +1,6 @@
-// Раздел «ИИ»: список чатов (поиск, закрепить, переименовать, удалить) + чат на всю ширину,
-// настройки: ключи провайдеров (Claude, ChatGPT, Gemini, DeepSeek, Grok, Kimi, Qwen, GLM, GitHub Models и др.),
-// модель по умолчанию, глубина размышлений, разделы для агента, свои пожелания, автоподтверждение.
+// Раздел «SpryzenAI»: список чатов (поиск, закрепить, переименовать, удалить) + чат на всю ширину,
+// настройки: характер, подмодели Flash/Spark/Omen и их двигатели, мощности (API-ключи), глубина размышлений,
+// разделы для агента, свои пожелания, автоподтверждение.
 (function () {
   const { h, icon, api } = W;
   const A = W.ai;
@@ -12,7 +12,7 @@
     const search = h('input.input.sm', { placeholder: 'Поиск по чатам…', 'aria-label': 'Поиск по чатам', autocomplete: 'off' });
     const list = h('div.ai-list');
     const side = h('aside.ai-side.glass', h('div.ai-side-top', h('button.btn.primary.sm.grow', { type: 'button', onclick: () => select(null) }, icon('plus'), 'Новый чат'),
-      W.isGuest() ? null : h('button.icon-btn.sm', { type: 'button', title: 'Ключи и настройки ИИ', 'aria-label': 'Настройки ИИ', onclick: () => W.aiSettings() }, icon('settings'))), search, list);
+      W.isGuest() ? null : h('button.icon-btn.sm', { type: 'button', title: 'Настройки SpryzenAI', 'aria-label': 'Настройки SpryzenAI', onclick: () => W.aiSettings() }, icon('settings'))), search, list);
     let activeId = sub ? +sub : null;
     const panel = A.panel({ module: '', onChat: (c) => { activeId = c ? c.id : null; setHash(); if (c) { const i = C.chats.findIndex((x) => x.id === c.id); const v = { ...c }; delete v.messages; if (i >= 0) C.chats[i] = { ...C.chats[i], ...v }; else C.chats.unshift(v); } paintList(); } });
     const main = h('section.ai-main.glass', panel.el);
@@ -37,7 +37,7 @@
       if (!C.chats.length) { list.replaceChildren(h('p.faint.ai-list-empty', search.value.trim() ? 'Ничего не нашлось' : 'Чатов пока нет — начни новый')); return; }
       list.replaceChildren(...C.chats.map((c) => h('button.ai-li' + (c.id === activeId ? '.on' : ''), { type: 'button', onclick: () => select(c.id), oncontextmenu: (e) => { e.preventDefault(); chatMenu(e.currentTarget, c); } },
         h('span.ai-li-t', c.pinned ? icon('sparkles') : null, h('b.ellipsis', c.title)),
-        h('span.ai-li-m.faint', h('span.ellipsis', c.model || '—'), h('span', W.ago(c.updated))),
+        h('span.ai-li-m.faint', h('span.ellipsis', A.tierName(c.model) || '—'), h('span', W.ago(c.updated))),
         c.pending && c.pending.waiting && c.pending.waiting.length ? h('span.badge.warn', 'ждёт') : null)));
     }
     function chatMenu(anchor, c) {
@@ -45,7 +45,7 @@
         { icon: 'edit', label: 'Переименовать', onClick: () => rename(c) },
         { icon: 'sparkles', label: c.pinned ? 'Открепить' : 'Закрепить', onClick: async () => { await api.put('ai/chats/' + c.id, { pinned: !c.pinned }).catch((e) => W.toast(e.message, 'bad')); loadList(); } },
         { icon: 'layers', label: 'Сжать контекст сейчас', onClick: async () => { if (c.id !== activeId) await select(c.id); panel.compactNow(); } },
-        c.memoryUpto ? { icon: 'note', label: 'Сводка для модели', onClick: () => panel.memSheet() } : null,
+        c.memoryUpto ? { icon: 'note', label: 'Сводка начала разговора', onClick: () => panel.memSheet() } : null,
         { icon: 'download', label: 'Скачать как markdown', onClick: () => exportMd(c.id) },
         { icon: 'note', label: 'Сохранить в заметки', onClick: () => toNote(c.id) },
         '-',
@@ -66,13 +66,13 @@
     async function asMd(id) {
       const c = await api.get('ai/chats/' + id);
       return '# ' + c.title + '\n\n' + c.messages.filter((m) => m.role !== 'tool' && (m.text || (m.tools || []).length)).map((m) => m.role === 'user' ? '**Я:** ' + m.text
-        : '**ИИ' + (m.model ? ' (' + m.model + ')' : '') + ':** ' + m.text + ((m.tools || []).length ? '\n\n' + m.tools.map((t) => '- ⚡ `' + t.name + '`').join('\n') : '')).join('\n\n---\n\n');
+        : '**SpryzenAI' + (A.tierName(m.model) ? ' ' + A.tierName(m.model) : '') + ':** ' + m.text + ((m.tools || []).length ? '\n\n' + m.tools.map((t) => '- ⚡ `' + t.name + '`').join('\n') : '')).join('\n\n---\n\n');
     }
     async function exportMd(id) { try { const t = await asMd(id); W.download('chat-' + id + '.md', t); } catch (e) { W.toast(e.message, 'bad'); } }
     async function toNote(id) {
       try {
         const t = await asMd(id);
-        const n = await api.post('notes', { title: t.split('\n')[0].replace(/^# /, '') + ' (чат ИИ)', body: t.split('\n').slice(2).join('\n'), folder: 'ИИ' });
+        const n = await api.post('notes', { title: t.split('\n')[0].replace(/^# /, '') + ' (чат SpryzenAI)', body: t.split('\n').slice(2).join('\n'), folder: 'SpryzenAI' });
         W.toast('Сохранено в заметки', 'ok');
         if (n && n.id) W.go('#/m/notes/' + n.id);
       } catch (e) { W.toast(e.message, 'bad'); }
@@ -85,16 +85,16 @@
     loadList();
     panel.open(activeId);
     if (activeId) page.classList.add('chat-open');
-    // первый запуск без ключей — сразу настройки
-    A.load().then((s) => { if (!s.providers.some((p) => p.on)) W.aiSettings(); }).catch(() => {});
-    return { el: page, title: 'ИИ', tabTitle: () => (panel.chat ? panel.chat.title.slice(0, 24) : ''), tabBusy: () => panel.busy,
+    // первый запуск без мощностей — сразу настройки
+    A.load().then(() => { if (!W.isGuest() && !A.ready()) W.aiSettings(); }).catch(() => {});
+    return { el: page, title: 'SpryzenAI', tabTitle: () => (panel.chat ? panel.chat.title.slice(0, 24) : ''), tabBusy: () => panel.busy,
       onShow: () => { A.load(true).then(() => panel.refresh()).catch(() => {}); }, destroy: () => { panel.destroy(); document.removeEventListener('ai:changed', onCh); } };
   };
 
   /* ---------- настройки ---------- */
   const EFFORT = [['', 'По умолчанию'], ['low', 'Быстро'], ['medium', 'Средне'], ['high', 'Глубоко'], ['xhigh', 'Очень глубоко'], ['max', 'Максимум']];
   W.aiSettings = async function () {
-    if (W.isGuest()) { W.toast('Ключи и модели ИИ настраивает владелец', 'bad'); return; }
+    if (W.isGuest()) { W.toast('SpryzenAI настраивает владелец', 'bad'); return; }
     let S;
     try { S = await A.load(true); } catch (e) { W.toast(e.message, 'bad'); return; }
     const body = h('div.ai-set');
@@ -103,7 +103,7 @@
       const key = W.passwordInput({ placeholder: p.hasKey ? 'сохранён ключ …' + p.last4 + ' — введи новый, чтобы заменить' : p.noKey ? 'ключ не нужен' : 'вставь API-ключ', autocomplete: 'off' });
       const base = h('input.input.sm.mono', { value: p.base, placeholder: p.defaultBase, spellcheck: 'false' });
       const models = h('div.ai-models');
-      const paintModels = () => models.replaceChildren(...(p.models.length ? [h('div.faint', 'Звёздочка — в избранное (будут сверху в выборе модели):'), h('div.ai-mlist', p.models.slice(0, 300).map((m) => {
+      const paintModels = () => models.replaceChildren(...(p.models.length ? [h('div.faint', 'Звёздочка — в избранное (будут сверху в подсказках двигателей):'), h('div.ai-mlist', p.models.slice(0, 300).map((m) => {
         const fav = p.favorites.includes(m);
         return h('button.ai-m' + (fav ? '.on' : ''), { type: 'button', onclick: async () => {
           const favorites = fav ? p.favorites.filter((x) => x !== m) : [...p.favorites, m];
@@ -143,17 +143,44 @@
         h('span.ai-prov-n', h('b', p.name), p.local ? h('span.faint', 'на своём компьютере') : null), status, icon('down')), more);
       return row;
     }
-    const defBox = h('div.ai-def');
-    function paintDef() {
-      const on = A.settings.providers.filter((p) => p.on);
-      const defProv = h('select.input.sm', { 'aria-label': 'Провайдер по умолчанию' }, h('option', { value: '' }, '—'), on.map((p) => h('option', { value: p.id, selected: p.id === A.settings.provider }, p.name)));
-      const defModel = h('input.input.sm.mono', { value: A.settings.model, placeholder: 'например claude-opus-5-5', list: 'ai-models-dl', spellcheck: 'false', 'aria-label': 'Модель по умолчанию' });
-      const dl = h('datalist#ai-models-dl', [...new Set(on.flatMap((p) => [...p.favorites, ...(p.suggest ? [p.suggest] : []), ...p.models]))].slice(0, 400).map((m) => h('option', { value: m })));
-      defProv.addEventListener('change', () => { const p = on.find((x) => x.id === defProv.value); save({ provider: defProv.value, model: p && p.suggest ? p.suggest : (p && p.models[0]) || defModel.value.trim() }).then(paintDef); });
-      defModel.addEventListener('change', () => save({ model: defModel.value.trim() }));
-      defBox.replaceChildren(defProv, defModel, dl);
+    /* --- характер SpryzenAI --- */
+    const promptBox = h('div.sz-prompt');
+    function paintPrompt() {
+      const B = A.settings.brand;
+      const ta = h('textarea.input.ai-instr.sz-prompt-ta', { rows: 14, spellcheck: 'false', 'aria-label': 'Характер SpryzenAI' }, B.prompt);
+      ta.addEventListener('change', async () => { await save({ brand: { prompt: ta.value } }); W.toast('Характер SpryzenAI сохранён', 'ok'); paintPrompt(); });
+      promptBox.replaceChildren(ta, h('div.row.wrap', h('span.badge' + (B.custom ? '.blue' : ''), B.custom ? 'свой характер' : 'исходный характер'), h('div.grow'),
+        B.custom ? h('button.btn.ghost.sm', { type: 'button', onclick: async () => { if (!(await W.confirm('Вернуть исходный характер?', 'Твои правки промпта заменятся исходными.', 'Вернуть'))) return; await save({ brand: { prompt: '' } }); paintPrompt(); } }, icon('refresh'), 'Вернуть исходный') : null));
     }
-    document.addEventListener('ai:settings', paintDef);
+    /* --- подмодели и их двигатели --- */
+    const tiersBox = h('div.sz-set-tiers');
+    function paintTiers() {
+      const B = A.settings.brand, on = A.settings.providers.filter((p) => p.on);
+      const known = [...new Set(on.flatMap((p) => [...p.favorites, ...(p.suggest ? [p.suggest] : []), ...p.models]))].slice(0, 400);
+      const def = h('div.seg', B.tiers.map((t) => h('button' + (B.tier === t.id ? '.on' : ''), { type: 'button', onclick: async () => { await save({ brand: { tier: t.id } }); paintTiers(); } }, A.tierName(t.id))));
+      const card = (t) => {
+        let list = (B.engines[t.id] || []).map((e) => ({ ...e }));
+        const put = async () => { await save({ brand: { engines: { [t.id]: list.filter((e) => e.provider && e.model) } } }); paintTiers(); };
+        const rows = list.map((e, i) => {
+          const prov = h('select.input.sm', { 'aria-label': 'Мощность' }, A.settings.providers.filter((p) => p.on || p.id === e.provider).map((p) => h('option', { value: p.id, selected: p.id === e.provider }, p.name)));
+          const mdl = h('input.input.sm.mono', { value: e.model, list: 'sz-models-dl', spellcheck: 'false', placeholder: 'модель', 'aria-label': 'Модель двигателя' });
+          prov.addEventListener('change', () => { list[i].provider = prov.value; put(); });
+          mdl.addEventListener('change', () => { list[i].model = mdl.value.trim(); put(); });
+          const pOn = on.some((p) => p.id === e.provider);
+          return h('div.sz-eng' + (pOn ? '' : '.off'), h('span.sz-eng-n', i ? 'запас ' + i : 'основной'), prov, mdl,
+            i ? h('button.icon-btn.sm', { type: 'button', title: 'Сделать основным', onclick: () => { list.unshift(list.splice(i, 1)[0]); put(); } }, icon('up')) : h('span'),
+            h('button.icon-btn.sm', { type: 'button', title: 'Убрать', onclick: () => { list.splice(i, 1); put(); } }, icon('x')));
+        });
+        const add = list.length < 5 && on.length ? h('button.btn.ghost.sm', { type: 'button', onclick: () => { const p = on[0]; list.push({ provider: p.id, model: p.suggest || p.favorites[0] || p.models[0] || '' }); put(); } }, icon('plus'), list.length ? 'Запасной двигатель' : 'Назначить двигатель') : null;
+        return h('div.sz-tcard',
+          h('div.sz-tcard-h', h('span.sz-tier-ic.sz-' + t.id, icon(t.icon)), h('b', A.BRAND + ' ', h('span.grad-text', t.name)), B.tier === t.id ? h('span.badge', 'основная') : null, h('div.grow'),
+            h('span.badge' + (t.ready ? '.ok' : '.warn'), t.ready ? (list.length ? 'готов' : 'автоматически') : 'нет мощности')),
+          h('p.faint', t.blurb), rows, add);
+      };
+      tiersBox.replaceChildren(h('div.sz-def', h('span', 'Основная подмодель'), def), ...B.tiers.map(card), h('datalist#sz-models-dl', known.map((m) => h('option', { value: m }))));
+    }
+    const onSet = () => { paintPrompt(); paintTiers(); };
+    document.addEventListener('ai:settings', onSet);
     function draw() {
       const effort = h('div.seg', EFFORT.map(([v, l]) => h('button' + ((S.effort || '') === v ? '.on' : ''), { type: 'button', onclick: async (e) => { await save({ effort: v }); e.currentTarget.parentNode.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', EFFORT[i][0] === v)); } }, l)));
       const sw = (on, fn) => { const i = h('input', { type: 'checkbox', checked: on, onchange: () => fn(i.checked) }); return h('label.switch', i, h('i')); };
@@ -167,60 +194,48 @@
         const add = h('input.input.sm', { placeholder: 'Добавить факт сам: «Сервер Minecraft называется survival»', maxlength: 1000 });
         const addIt = async () => { if (!add.value.trim()) return; try { await api.post('ai/memory', { text: add.value }); paintMem(); } catch (e) { W.toast(e.message, 'bad'); } };
         add.addEventListener('keydown', (e) => { if (e.key === 'Enter') addIt(); });
-        memBox.replaceChildren(h('div.ai-mem-h', h('b', 'Что ИИ помнит о тебе'), h('span.faint', list.length ? list.length + ' ' + W.plural(list.length, ['факт', 'факта', 'фактов']) + ' — видны всем моделям во всех чатах' : 'пока ничего — ИИ запоминает сам, или добавь')),
+        memBox.replaceChildren(h('div.ai-mem-h', h('b', 'Что SpryzenAI помнит о тебе'), h('span.faint', list.length ? list.length + ' ' + W.plural(list.length, ['факт', 'факта', 'фактов']) + ' — видны всем подмоделям во всех чатах' : 'пока ничего — SpryzenAI запоминает сам, или добавь')),
           ...list.map((m) => h('div.ai-mem', h('span.grow', m.text), h('span.faint', W.ago(m.updated)),
             h('button.icon-btn.sm', { type: 'button', title: 'Изменить', onclick: () => { const t = h('textarea.input', { rows: 3 }, m.text); W.sheet({ title: 'Факт', body: t, actions: [{ label: 'Отмена', kind: 'ghost' }, { label: 'Сохранить', kind: 'primary', onClick: async (c) => { try { await api.put('ai/memory/' + m.id, { text: t.value }); c(); paintMem(); } catch (e) { W.toast(e.message, 'bad'); } } }] }); } }, icon('edit')),
             h('button.icon-btn.sm', { type: 'button', title: 'Забыть', onclick: async () => { await api.del('ai/memory/' + m.id).catch(() => {}); paintMem(); } }, icon('trash')))),
           h('div.ai-per-add', add, h('button.btn.sm', { type: 'button', onclick: addIt }, icon('plus'), 'Запомнить')));
       };
       paintMem();
-      const personas = h('div.ai-pers');
-      const paintPers = () => {
-        const P = A.settings.personas || {};
-        const known = [...new Set(A.settings.providers.filter((p) => p.on).flatMap((p) => [...p.favorites, ...(p.suggest ? [p.suggest] : []), ...p.models]))];
-        const add = h('input.input.sm.mono', { placeholder: 'модель, например claude-fable-5-2', list: 'ai-pers-dl', spellcheck: 'false', 'aria-label': 'Модель для характера' });
-        const open = async (m) => { await A.personaSheet(m); paintPers(); };
-        personas.replaceChildren(
-          ...Object.entries(P).map(([m, t]) => h('button.ai-per', { type: 'button', onclick: () => open(m) }, icon('user'), h('span.ai-per-b', h('b', m), h('span.faint.ellipsis', t)), icon('edit'))),
-          h('div.ai-per-add', add, h('datalist#ai-pers-dl', known.filter((m) => !P[m]).map((m) => h('option', { value: m }))),
-            h('button.btn.sm', { type: 'button', onclick: () => { const m = add.value.trim(); if (m) open(m); else add.focus(); } }, icon('plus'), 'Задать характер')));
-      };
-      paintPers();
       const tools = h('details.ai-toolsdoc', h('summary', 'Все действия агента (' + S.tools.length + ')'), Object.entries(S.allModules).map(([id, name]) => h('div', h('h5', name),
         h('ul', S.tools.filter((t) => t.mod === id).map((t) => h('li', h('code', t.name), t.danger ? h('span.badge.warn', 'с подтверждением') : null, ' ', t.description))))));
       body.replaceChildren(
-        h('h4.ai-set-h', 'Провайдеры'),
-        h('p.faint', 'Ключи хранятся на твоём сервере в зашифрованном виде и наружу не отдаются — видны только последние 4 символа. Адрес API можно поменять (прокси, свой сервер, Azure и т. п.) — кнопка «Проверить» загрузит список моделей.'),
+        h('div.sz-hero', h('span.sz-hero-ic', icon('sparkles')), h('div', h('b', h('span.grad-text', A.BRAND)), h('div.faint', 'Твой собственный ИИ. Мощности (ключи) — твои, характер и имя — всегда SpryzenAI, какой бы двигатель ни работал под капотом.'))),
+        h('h4.ai-set-h', 'Характер SpryzenAI'),
+        h('p.faint', 'Главный промпт: кто он, как говорит и работает. Общий для всех подмоделей — в чате, кнопках ✨ и Telegram. Поверх него всегда добавляется общая «подача», чтобы манера была одинаково приятной на любом двигателе.'),
+        promptBox,
+        h('h4.ai-set-h', 'Подмодели'),
+        h('p.faint', 'Flash — мгновенный, Spark — флагман, Omen — вдумчивый. Каждой назначь двигатель (мощность + модель) и запасные: если основной упал до первого слова, ответ тихо подхватит следующий. Без своих двигателей подмодель работает на основной модели.'),
+        tiersBox,
+        h('h4.ai-set-h', 'Мощности (API-ключи)'),
+        h('p.faint', 'Ключи хранятся на твоём сервере в зашифрованном виде и наружу не отдаются — видны только последние 4 символа. Адрес API можно поменять (прокси, свой сервер и т. п.) — кнопка «Проверить» загрузит список моделей для двигателей.'),
         h('div.ai-provs', S.providers.slice().sort((a, b) => (b.on - a.on)).map(provRow)),
-        h('h4.ai-set-h', 'Модель по умолчанию'),
-        defBox,
-        h('p.faint', 'В каждом чате модель можно сменить на любую — история сохранится и перейдёт к новой модели.'),
         h('h4.ai-set-h', 'Глубина размышлений'), effort,
-        h('p.faint', 'Для моделей, которые это умеют (Claude и др.). Глубже — умнее, но дольше и дороже.'),
-        h('h4.ai-set-h', 'Что агенту можно трогать'), mods,
-        h('div.ai-sw', sw(S.autoApprove, (v) => save({ autoApprove: v })), h('div', h('b', 'Не спрашивать разрешения'), h('div.faint', 'Удаление, отправка писем, команды на сервере — сразу, без кнопки «Разрешить». Включай, только если доверяешь модели.'))),
-        h('div.ai-sw', sw(S.fallbacks, (v) => save({ fallbacks: v })), h('div', h('b', 'Запасная модель Claude при отказе'), h('div.faint', 'Если новая модель Claude откажется отвечать, Anthropic сам переспросит другой моделью. Стоит как обычный запрос к ней.'))),
+        h('p.faint', 'Для двигателей, которые это умеют. Глубже — умнее, но дольше и дороже.'),
+        h('h4.ai-set-h', 'Что SpryzenAI можно трогать'), mods,
+        h('div.ai-sw', sw(S.autoApprove, (v) => save({ autoApprove: v })), h('div', h('b', 'Не спрашивать разрешения'), h('div.faint', 'Удаление, отправка писем, команды на сервере — сразу, без кнопки «Разрешить». Включай, только если полностью доверяешь.'))),
+        h('div.ai-sw', sw(S.fallbacks, (v) => save({ fallbacks: v })), h('div', h('b', 'Переспрос при отказе'), h('div.faint', 'Если двигатель откажется отвечать, мощность сама переспросит запасной моделью (где это поддерживается). Стоит как обычный запрос.'))),
         h('h4.ai-set-h', 'Память и контекст'),
-        h('p.faint', 'Вся переписка хранится целиком. Когда разговор становится длинным, ИИ сам сжимает раннюю часть в сводку — модели уходят сводка и свежие сообщения. Поэтому модель можно сменить посреди задачи (например, Gemini → Fable 5.2): новая получит историю, сводку и память, а характер и промпт — свои.'),
+        h('p.faint', 'Вся переписка хранится целиком. Когда разговор становится длинным, SpryzenAI сам сжимает раннюю часть в сводку. Поэтому подмодель можно сменить посреди задачи — новая получит историю, сводку и память.'),
         h('div.seg', Object.entries(S.contexts).map(([k, v]) => h('button' + ((S.context || 'medium') === k ? '.on' : ''), { type: 'button', title: v.name, onclick: async (e) => { const b = e.currentTarget; await save({ context: k }); b.parentNode.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); } }, v.name.split(' (')[0]))),
-        h('p.faint', 'Сколько истории отдавать модели до уборки. «Много» — для моделей с большим контекстом (Claude, Gemini, GPT); чем меньше — тем дешевле.'),
+        h('p.faint', 'Сколько истории отдавать до уборки. «Много» — для двигателей с большим контекстом; чем меньше — тем дешевле.'),
         memBox,
-        h('h4.ai-set-h', 'Характер моделей'),
-        h('p.faint', 'У каждой модели — своё настроение и манера: например, Opus 5.5 тёплый и дружелюбный, а Fable — холодный и краткий. Работает в чате, кнопках ✨ и Telegram.'),
-        personas,
-        h('h4.ai-set-h', 'Пожелания для всех моделей'), instr, tools);
+        h('h4.ai-set-h', 'Пожелания'), instr, tools);
     }
-    draw(); paintDef();
-    W.sheet({ title: 'Настройки ИИ', wide: true, body, onClose: () => { document.removeEventListener('ai:settings', paintDef); document.dispatchEvent(new CustomEvent('ai:settings')); } });
+    draw(); onSet();
+    W.sheet({ title: 'Настройки SpryzenAI', wide: true, body, onClose: () => { document.removeEventListener('ai:settings', onSet); document.dispatchEvent(new CustomEvent('ai:settings')); } });
   };
-
   /* ---------- Ctrl+K ---------- */
   W.aiCommands = function () {
     return [
-      { group: 'ИИ', icon: 'sparkles', label: 'Спросить ИИ (Ctrl+J)', run: () => A.drawer() },
-      { group: 'ИИ', icon: 'plus', label: 'ИИ: новый чат', run: () => W.go('#/m/ai', true) },
-      { group: 'ИИ', icon: 'settings', label: 'ИИ: ключи и модели', run: () => W.aiSettings() },
-      ...C.chats.slice(0, 50).map((c) => ({ group: 'ИИ', icon: 'clock', label: c.title, hint: c.model, searchOnly: true, run: () => W.go('#/m/ai/' + c.id, true) })),
+      { group: 'SpryzenAI', icon: 'sparkles', label: 'Спросить SpryzenAI (Ctrl+J)', run: () => A.drawer() },
+      { group: 'SpryzenAI', icon: 'plus', label: 'SpryzenAI: новый чат', run: () => W.go('#/m/ai', true) },
+      { group: 'SpryzenAI', icon: 'settings', label: 'SpryzenAI: характер, подмодели и мощности', run: () => W.aiSettings() },
+      ...C.chats.slice(0, 50).map((c) => ({ group: 'SpryzenAI', icon: 'clock', label: c.title, hint: A.tierName(c.model), searchOnly: true, run: () => W.go('#/m/ai/' + c.id, true) })),
     ];
   };
 })();

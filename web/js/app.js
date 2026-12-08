@@ -102,7 +102,7 @@
 
     const title = h('h1');
     const mTitle = h('h1');
-    const aiBtn = (cls) => !W.can('ai', 'chat') ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'ИИ', title: 'ИИ — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
+    const aiBtn = (cls) => !W.can('ai', 'chat') ? null : h('button.icon-btn.ai-top' + (cls || ''), { type: 'button', 'aria-label': 'SpryzenAI', title: 'SpryzenAI — спросить или поручить (Ctrl+J)', onclick: () => W.ai.drawerToggle() }, icon('sparkles'));
     const topbar = h('header.topbar', title, h('div.spacer'), aiBtn(), W.bellButton ? W.bellButton() : null,
       h('button.icon-btn', { type: 'button', 'aria-label': 'Поиск', onclick: () => W.palette() }, icon('search')),
       h('a.icon-btn', { href: '#/settings', 'aria-label': 'Настройки' }, icon('settings')));

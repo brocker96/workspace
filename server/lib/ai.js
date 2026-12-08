@@ -11,6 +11,7 @@ import * as P from './ai-providers.js';
 import { TOOLS, MODULES, byName, isDanger } from './ai-tools.js';
 import { tz } from './todo.js';
 import * as FS from './files.js';
+import * as SZ from './spryzen.js';
 
 /* ---------- шифрование ключей ---------- */
 const KEY_FILE = path.join(config.dataDir, 'ai.key');
@@ -37,7 +38,7 @@ const open = (s) => {
 /* ---------- настройки ---------- */
 // сколько истории (в символах) отдавать модели до автоматической уборки: сводка + свежие сообщения
 const CONTEXTS = { small: { chars: 90000, name: 'Экономно (~25 тыс. токенов)' }, medium: { chars: 300000, name: 'Обычно (~85 тыс. токенов)' }, large: { chars: 1200000, name: 'Много (~350 тыс. токенов, для больших моделей)' } };
-const DEFAULTS = { providers: {}, provider: '', model: '', effort: '', modules: Object.keys(MODULES), instructions: '', autoApprove: false, fallbacks: true, personas: {}, context: 'medium' };
+const DEFAULTS = { providers: {}, provider: '', model: '', effort: '', modules: Object.keys(MODULES), instructions: '', autoApprove: false, fallbacks: true, personas: {}, context: 'medium', brand: {} };
 const raw = () => { const s = getSetting('ai', null); return { ...DEFAULTS, ...(s && typeof s === 'object' ? s : {}) }; };
 const cleanBase = (v) => { const u = String(v || '').trim().replace(/\/+$/, ''); if (u && !/^https?:\/\/[^\s]+$/.test(u)) fail(400, 'Адрес — вида https://…', 'base'); return u; };
 /** для клиента: ключи не отдаём никогда — только «есть» и последние 4 символа */
@@ -49,11 +50,55 @@ export function settings() {
     return { id, name: d.name, kind: d.kind, keyUrl: d.keyUrl || null, note: d.note || null, noKey: !!d.noKey, local: !!d.local, suggest: d.suggest || null,
       base: p.base || '', defaultBase: d.base, hasKey: !!key, last4: key ? key.slice(-4) : '', models: p.models || [], favorites: p.favorites || [], on: !!(key || (d.noKey && p.on)), checked: p.checked || null };
   });
-  return { providers, provider: s.provider, model: s.model, effort: s.effort, modules: s.modules, allModules: MODULES, instructions: s.instructions, personas: s.personas || {}, context: s.context || 'medium', contexts: CONTEXTS, autoApprove: !!s.autoApprove, fallbacks: s.fallbacks !== false,
+  return { providers, brand: brandView(s), provider: s.provider, model: s.model, effort: s.effort, modules: s.modules, allModules: MODULES, instructions: s.instructions, personas: s.personas || {}, context: s.context || 'medium', contexts: CONTEXTS, autoApprove: !!s.autoApprove, fallbacks: s.fallbacks !== false,
     tools: TOOLS.map((t) => ({ name: t.name, mod: t.mod, description: t.d, danger: !!t.danger })) };
+}
+/* ---------- SpryzenAI: подмодели и их двигатели ---------- */
+const brandOf = (s) => { const b = s.brand && typeof s.brand === 'object' ? s.brand : {}; return { tier: SZ.tierOf(b.tier), prompt: typeof b.prompt === 'string' ? b.prompt : '', engines: b.engines && typeof b.engines === 'object' ? b.engines : {} }; };
+const provOk = (s, id) => { const d = P.PROVIDERS[id], p = s.providers[id] || {}; return !!d && (d.noKey ? !!p.on : !!p.key); };
+/** двигатели подмодели по порядку (первый — основной, дальше запасные); не настроена — основная модель, соседние подмодели, любая мощность */
+function enginesFor(tier) {
+  const s = raw(), b = brandOf(s);
+  const list = (t) => (Array.isArray(b.engines[t]) ? b.engines[t] : []).filter((e) => e && e.model && provOk(s, e.provider));
+  const own = list(tier);
+  if (own.length) return own;
+  // своих нет — основная модель из прежних настроек (её владелец выбрал сам), затем соседние подмодели
+  if (s.provider && s.model && provOk(s, s.provider)) return [{ provider: s.provider, model: s.model }];
+  const near = { flash: ['spark', 'omen'], omen: ['spark', 'flash'], spark: ['omen', 'flash'] }[tier] || [];
+  for (const t of near) { const l = list(t); if (l.length) return l; }
+  const d = defaultModel();
+  return d.prov && d.mdl ? [{ provider: d.prov, model: d.mdl }] : [];
+}
+function brandView(s) {
+  const b = brandOf(s);
+  return { name: SZ.BRAND, tier: b.tier, prompt: b.prompt || SZ.DEFAULT_PROMPT, custom: !!b.prompt, defaultPrompt: SZ.DEFAULT_PROMPT, engines: Object.fromEntries(SZ.TIER_IDS.map((t) => [t, Array.isArray(b.engines[t]) ? b.engines[t] : []])),
+    tiers: SZ.TIER_IDS.map((id) => ({ id, name: SZ.TIERS[id].name, icon: SZ.TIERS[id].icon, blurb: SZ.TIERS[id].blurb, ready: enginesFor(id).length > 0 })) };
+}
+/** гостю и в выбор подмодели: только имена — без двигателей и характера */
+const brandPublic = (s) => { const v = brandView(s); return { name: v.name, tier: v.tier, tiers: v.tiers }; };
+function setBrand(s, b) {
+  const cur = brandOf(s), out = { ...cur };
+  if (b.tier !== undefined) { if (!SZ.TIERS[b.tier]) fail(400, 'Нет такой подмодели'); out.tier = b.tier; }
+  if (b.prompt !== undefined) { const t = String(b.prompt || '').trim(); out.prompt = t === SZ.DEFAULT_PROMPT.trim() ? '' : t.slice(0, 20000); }
+  if (b.engines !== undefined) {
+    if (!b.engines || typeof b.engines !== 'object') fail(400, 'Неверный формат двигателей');
+    out.engines = { ...cur.engines };
+    for (const [t, l] of Object.entries(b.engines)) {
+      if (!SZ.TIERS[t]) fail(400, 'Нет такой подмодели');
+      if (!Array.isArray(l)) fail(400, 'Неверный формат двигателей');
+      out.engines[t] = l.slice(0, 5).map((e) => {
+        const provider = String((e && e.provider) || ''), model = String((e && e.model) || '').trim().slice(0, 200);
+        if (!P.PROVIDERS[provider]) fail(400, 'Нет такой мощности: ' + provider);
+        if (!model) fail(400, 'Не указана модель двигателя');
+        return { provider, model };
+      });
+    }
+  }
+  s.brand = out;
 }
 export function setSettings(b = {}) {
   const s = raw();
+  if (b.brand !== undefined) { if (!b.brand || typeof b.brand !== 'object') fail(400, 'Неверный формат'); setBrand(s, b.brand); }
   if (b.provider !== undefined) { if (b.provider && !P.PROVIDERS[b.provider]) fail(400, 'Нет такого провайдера'); s.provider = b.provider; }
   if (b.model !== undefined) s.model = String(b.model || '').trim().slice(0, 200);
   if (b.effort !== undefined) { if (b.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(b.effort)) fail(400, 'Неизвестный уровень'); s.effort = b.effort || ''; }
@@ -114,9 +159,8 @@ export async function checkProvider(id) {
 
 /** гостю: только какие модели можно выбрать — без пожеланий, характеров, инструментов и адресов */
 export function guestSettings() {
-  const s = settings();
-  return { guest: true, provider: s.provider, model: s.model, providers: s.providers.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, kind: p.kind, on: true, hasKey: p.hasKey, noKey: p.noKey,
-    suggest: p.suggest, models: p.models, favorites: p.favorites })), modules: [], allModules: {}, tools: [], personas: {}, instructions: '', contexts: s.contexts, context: s.context };
+  const s = raw();
+  return { guest: true, brand: brandPublic(s), providers: [], modules: [], allModules: {}, tools: [], personas: {}, instructions: '', contexts: CONTEXTS, context: s.context || 'medium' };
 }
 /* ---------- чаты ---------- */
 // uid: null — чаты владельца (user_id IS NULL), число — чаты этого гостя; чужие для него «не существуют»
@@ -124,7 +168,7 @@ const json = (v, d) => { try { return JSON.parse(v); } catch { return d; } };
 const chatRow = (id) => db.prepare('SELECT * FROM ai_chats WHERE id = ?').get(+id);
 function needChat(id, uid = null) { const c = chatRow(id); if (!c || (c.user_id ?? null) !== (uid ?? null)) fail(404, 'Чата нет — возможно, его удалили'); return c; }
 const whose = (uid) => (uid == null ? 'c.user_id IS NULL' : 'c.user_id = ' + (+uid));
-const chatView = (c) => ({ id: c.id, title: c.title || 'Новый чат', module: c.module, provider: c.provider, model: c.model, pinned: !!c.pinned, pending: json(c.pending, null), memory: c.memory || '', memoryUpto: c.memory_upto || 0, tokensIn: c.tokens_in, tokensOut: c.tokens_out, created: c.created, updated: c.updated });
+const chatView = (c) => ({ id: c.id, title: c.title || 'Новый чат', module: c.module, provider: 'spryzen', model: SZ.tierOf(c.model, brandOf(raw()).tier), pinned: !!c.pinned, pending: json(c.pending, null), memory: c.memory || '', memoryUpto: c.memory_upto || 0, tokensIn: c.tokens_in, tokensOut: c.tokens_out, created: c.created, updated: c.updated });
 export function chats({ q = '', uid = null } = {}) {
   const like = '%' + String(q).trim() + '%';
   const rows = q ? db.prepare('SELECT DISTINCT c.* FROM ai_chats c LEFT JOIN ai_messages m ON m.chat_id = c.id WHERE ' + whose(uid) + ' AND (c.title LIKE ? OR m.content LIKE ?) ORDER BY c.pinned DESC, c.updated DESC LIMIT 300').all(like, like)
@@ -134,10 +178,10 @@ export function chats({ q = '', uid = null } = {}) {
 export function createChat(b = {}, uid = null) {
   const s = raw(), now = Date.now();
   const id = db.prepare('INSERT INTO ai_chats (title, module, provider, model, created, updated, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(String(b.title || '').slice(0, 120), uid == null ? String(b.module || '').slice(0, 30) : '', b.provider || s.provider || '', b.model || s.model || '', now, now, uid ?? null).lastInsertRowid;
+    .run(String(b.title || '').slice(0, 120), uid == null ? String(b.module || '').slice(0, 30) : '', 'spryzen', SZ.tierOf(b.model, brandOf(s).tier), now, now, uid ?? null).lastInsertRowid;
   return chatView(chatRow(id));
 }
-const msgView = (m) => ({ id: m.id, role: m.role, provider: m.provider, model: m.model, created: m.created, ...publicContent(m.role, json(m.content, {})) });
+const msgView = (m) => ({ id: m.id, role: m.role, model: SZ.TIERS[m.model] ? m.model : null, created: m.created, ...publicContent(m.role, json(m.content, {})) });
 function publicContent(role, c) {
   if (role === 'assistant') return { text: c.text || '', tools: c.tools || [], stop: c.stop || null, error: c.error || null, ms: c.ms || null };
   if (role === 'tool') return { results: (c.results || []).map((r) => ({ ...r, result: short(r.result, 4000) })) };
@@ -151,8 +195,8 @@ export function updateChat(id, b = {}, uid = null) {
   const c = needChat(id, uid), f = {};
   if (b.title !== undefined) f.title = String(b.title).replace(/\s+/g, ' ').trim().slice(0, 120);
   if (b.pinned !== undefined) f.pinned = b.pinned ? 1 : 0;
-  if (b.provider !== undefined) { if (b.provider && !P.PROVIDERS[b.provider]) fail(400, 'Нет такого провайдера'); f.provider = b.provider; }
-  if (b.model !== undefined) f.model = String(b.model).slice(0, 200);
+  // подмодель чата: Flash / Spark / Omen (двигатели выбираются на сервере)
+  if (b.model !== undefined) { if (!SZ.TIERS[b.model]) fail(400, 'Нет такой подмодели'); f.model = b.model; f.provider = 'spryzen'; }
   if (b.memory !== undefined) { f.memory = String(b.memory || '').slice(0, 30000); if (!f.memory) f.memory_upto = 0; }
   if (b.memoryUpto !== undefined) f.memory_upto = Math.max(0, +b.memoryUpto || 0);
   if (!Object.keys(f).length) return chatView(c);
@@ -181,9 +225,9 @@ function addMsg(chatId, role, content, prov = '', model = '') {
  * Что уходит модели. Вся переписка лежит в базе и видна владельцу, а модели — «умно убранная» версия:
  * до memory_upto — только сводка (в системном промпте), старые результаты инструментов и контекст экрана — укорочены.
  */
-function history(chatId) {
+function history(chatId, prov = '') {
   const upto = (chatRow(chatId) || {}).memory_upto || 0;
-  const rows = db.prepare('SELECT id, role, content, created FROM ai_messages WHERE chat_id = ? AND id >= ? ORDER BY id').all(chatId, upto);
+  const rows = db.prepare('SELECT id, role, content, provider, created FROM ai_messages WHERE chat_id = ? AND id >= ? ORDER BY id').all(chatId, upto);
   // «старое» считаем от последнего сообщения владельца, а не от числа сообщений: внутри хода начало переписки
   // не меняется от шага к шагу — и провайдер читает его из кеша, а не заново
   let cut = rows.length;
@@ -192,6 +236,9 @@ function history(chatId) {
   return rows.map((m, i) => {
     const c = json(m.content, {});
     const old = i < fresh;
+    // «сырые» блоки ответа понимает только тот же двигатель — при смене остаются текст и вызовы
+    if (c.raw && ((c.engine && c.engine.provider) || m.provider) !== prov) delete c.raw;
+    delete c.engine;
     // время — в самом сообщении (а не в системной подсказке, которая иначе меняется каждую минуту и сбивает кеш)
     if (m.role === 'user' && m.created) c.text = '[' + new Date(m.created).toLocaleString('ru-RU', { timeZone: tz(), weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '] ' + (c.text || '');
     if (m.role === 'user' && c.ctx) c.text = (c.text || '') + '\n\n<context>\n' + short(c.ctx, old ? 3000 : 30000) + '\n</context>';
@@ -210,7 +257,7 @@ async function compact(chatId, cr, model, { keep = 3, signal, force = false } = 
   const lines = rows.map((m) => {
     const x = json(m.content, {});
     if (m.role === 'user') return 'Владелец: ' + short(x.text, 4000) + (x.ctx ? '\n[контекст экрана: ' + short(x.ctx, 600) + ']' : '');
-    if (m.role === 'assistant') return 'ИИ (' + m.model + '): ' + short(x.text, 4000) + ((x.tools || []).length ? '\n[действия: ' + x.tools.map((t) => t.name + ' ' + short(t.args, 200)).join('; ') + ']' : '');
+    if (m.role === 'assistant') return SZ.BRAND + ': ' + short(x.text, 4000) + ((x.tools || []).length ? '\n[действия: ' + x.tools.map((t) => t.name + ' ' + short(t.args, 200)).join('; ') + ']' : '');
     return '[результаты: ' + (x.results || []).map((r) => r.name + (r.ok ? ' → ' : ' ✗ ') + short(r.result, 400)).join('; ') + ']';
   });
   const prompt = 'Сожми эту часть разговора в сводку для продолжения работы другой (или этой же) моделью. Сохрани ВСЁ важное: цели и задачи владельца, принятые решения, факты и цифры, id и названия созданных или изменённых объектов (заметки, задачи, файлы, серверы), что не доделано и о чём договорились. Убери повторы, приветствия и сырые выводы инструментов. Пиши по-русски, markdown, по пунктам.' +
@@ -224,9 +271,9 @@ async function compact(chatId, cr, model, { keep = 3, signal, force = false } = 
 export async function compactNow(chatId, uid = null) {
   const c = needChat(chatId, uid);
   if (running.has(c.id)) fail(409, 'Чат ещё отвечает');
-  const s = raw(), prov = c.provider || s.provider, mdl = c.model || s.model;
-  if (!prov || !mdl) fail(400, 'Выбери модель');
-  await compact(c.id, creds(prov), mdl, { force: true }).catch((e) => fail(400, e.message || String(e)));
+  const tier = SZ.tierOf(c.model, brandOf(raw()).tier), eng = enginesFor(tier)[0];
+  if (!eng) fail(400, SZ.brandError(tier, { code: 'nokey' }), 'nokey');
+  await compact(c.id, creds(eng.provider), eng.model, { force: true }).catch((e) => { logEvent('ai-engine', { detail: SZ.TIERS[tier].name + ' · ' + eng.provider + '/' + eng.model + ': ' + short(e.message, 300) }); fail(400, e.statusCode ? e.message : SZ.brandError(tier, e)); });
   return getChat(c.id, uid);
 }
 /* ---------- долгая память ---------- */
@@ -234,11 +281,6 @@ export const memoryList = () => db.prepare('SELECT id, text, chat_id chat, creat
 export function memoryAdd(text) { return byName.get('memory_save').run({ text }, {}); }
 export function memoryEdit(id, text) { return byName.get('memory_save').run({ id: +id, text }, {}); }
 export function memoryDel(id) { db.prepare('DELETE FROM ai_memory WHERE id = ?').run(+id); return { ok: true }; }
-/** характер модели: точное имя, иначе без префикса провайдера (openrouter: anthropic/claude-…) */
-function persona(model) {
-  const p = raw().personas || {}, m = String(model || '');
-  return p[m] || p[m.replace(/^.*\//, '')] || '';
-}
 function memText() {
   const rows = db.prepare('SELECT id, text FROM ai_memory ORDER BY id').all();
   if (!rows.length) return '';
@@ -250,30 +292,31 @@ function memText() {
 async function filesMap() {
   try { const t = await FS.tree('/', { depth: 3, max: 150 }); return t.tree ? t.tree + (t.truncated ? '\n…(не всё — остальное через files_tree/files_search)' : '') : '(хранилище пустое)'; } catch { return ''; }
 }
-function systemPrompt(chat, modules, model, map = '') {
+function systemPrompt(chat, modules, tier, map = '') {
   const s = raw(), now = new Date();
   const when = now.toLocaleString('ru-RU', { timeZone: tz(), dateStyle: 'full' }) + ' (точное время — в скобках у каждого сообщения владельца)';
   return [
-    'Ты — ИИ-помощник внутри Workspace: личного рабочего пространства владельца на его собственном сервере.',
+    SZ.identity(brandOf(s).prompt, tier),
+    '\n# Workspace\nТы живёшь внутри Workspace — личного рабочего пространства владельца на его собственном сервере.',
     'Разделы: ' + Object.values(MODULES).join(', ') + '. У тебя есть инструменты для действий в разделах: ' + modules.map((m) => MODULES[m]).join(', ') + '.',
     'Делай дело, а не описывай его: если просят создать, найти, изменить, проверить — вызывай инструменты. Сначала смотри (поиск, чтение), потом меняй.',
     'Скорость важна: делай за минимум шагов. Независимые вызовы отправляй сразу пачкой в одном ответе. Не проверяй то, что и так видно, не ходи по папкам по одной: используй карту папок ниже, files_tree или files_search. Файл пиши сразу по полному пути через files_write — недостающие папки создадутся сами.',
     'Опасные действия (удаление, отправка писем, команды на сервере, перезапуски, перезапись файлов) владелец подтверждает кнопкой — просто вызывай их, когда нужно; если отклонил — не повторяй, спроси, как лучше.',
-    'Отвечай на языке собеседника (обычно по-русски), по делу, в markdown (тон и длину ответа задаёт характер ниже, если он есть). Ссылайся на заметки как [[Название]]. Не выдумывай данные — бери из инструментов.',
+    'Отвечай на языке собеседника (обычно по-русски), в markdown — по характеру и подаче выше. Ссылайся на заметки как [[Название]]. Не выдумывай данные — бери из инструментов.',
     'Сейчас: ' + when + ' (' + tz() + ').' + (chat.module ? ' Владелец открыл раздел «' + (MODULES[chat.module] || chat.module) + '».' : ''),
     s.instructions ? '\nПожелания владельца:\n' + s.instructions : '',
-    'Память: всё важное и устойчивое о владельце (предпочтения, проекты, договорённости, устройство сервера) сохраняй через memory_save — это увидят все модели во всех чатах; устаревшее — memory_delete. Когда разговор разросся или ушёл в сторону — сам вызывай chat_compact с подробной сводкой: модели может смениться в любой момент, и сводка — её единственная память о начале разговора.',
+    'Память: всё важное и устойчивое о владельце (предпочтения, проекты, договорённости, устройство сервера) сохраняй через memory_save — это увидят все подмодели во всех чатах; устаревшее — memory_delete. Когда разговор разросся или ушёл в сторону — сам вызывай chat_compact с подробной сводкой: подмодель может смениться в любой момент, и сводка — её единственная память о начале разговора.',
     memText(),
     map ? '\n<папки_хранилища>\n' + map + '\n</папки_хранилища>\n(Папки до 3 уровня. Путь пишется от корня: /Папка/Подпапка/файл.txt. Похожее название из просьбы — сопоставь с этой картой сам.)' : '',
-    chat.memory ? '\n<сводка_начала_разговора>\n' + chat.memory + '\n</сводка_начала_разговора>\n(Это сжатая ранняя часть этого чата — сообщения до неё модели не передаются, но владелец их видит.)' : '',
-    persona(model) ? '\nТвой характер и манера общения (задал владелец для этой модели):\n' + persona(model) : '',
+    chat.memory ? '\n<сводка_начала_разговора>\n' + chat.memory + '\n</сводка_начала_разговора>\n(Это сжатая ранняя часть этого чата — сообщения до неё тебе не передаются, но владелец их видит.)' : '',
   ].filter(Boolean).join('\n');
 }
 /** системный текст для гостя: без памяти, пожеланий и характера владельца, без инструментов */
-function guestPrompt(chat) {
+function guestPrompt(chat, tier) {
   const when = new Date().toLocaleString('ru-RU', { timeZone: tz(), dateStyle: 'full', timeStyle: 'short' });
   return [
-    'Ты — ИИ-помощник. Отвечай на языке собеседника (обычно по-русски), по делу, в markdown. Действий в системе у тебя нет — только разговор.',
+    SZ.identity(brandOf(raw()).prompt, tier),
+    '\nСейчас ты говоришь не с владельцем, а с его гостем: будь так же приятен, но личное о владельце не обсуждай. Действий в системе у тебя нет — только разговор. Отвечай на языке собеседника.',
     'Сейчас: ' + when + ' (' + tz() + ').',
     chat.memory ? '\n<сводка_начала_разговора>\n' + chat.memory + '\n</сводка_начала_разговора>' : '',
   ].filter(Boolean).join('\n');
@@ -307,19 +350,43 @@ async function execCalls(calls, ctx, emit, allow = new Set(), deny = new Set()) 
  * Ход: text — новое сообщение (или null — продолжить после решения), decisions — { callId: true|false } для pending.
  * emit(event, data) — в поток клиента. Возвращает, когда модель закончила или ждёт «Разрешить».
  */
-export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, model, tools = true, decisions = null } = {}, emit = () => {}, reqCtx = {}) {
+/**
+ * Поток через двигатели подмодели: первый — основной; сбой до первого слова — тихо пробуем следующий.
+ * Возвращает { r, eng } или бросает ошибку последнего двигателя (с .tried — сколько пробовали).
+ */
+async function viaEngines(tier, engs, req, on, signal, { from = 0, onSwitch } = {}) {
+  let last;
+  for (let i = from; i < engs.length; i++) {
+    const eng = engs[i];
+    let said = false;
+    const h = { text: (d) => { said = true; on.text && on.text(d); }, tool: (n) => { said = true; on.tool && on.tool(n); } };
+    try {
+      const r = await P.stream(creds(eng.provider), { ...req(eng), model: eng.model }, h, signal);
+      return { r, eng, i };
+    } catch (e) {
+      last = e;
+      if (signal && signal.aborted) throw e;
+      logEvent('ai-engine', { detail: SZ.TIERS[tier].name + ' · ' + eng.provider + '/' + eng.model + ': ' + short(e.message, 300) });
+      if (said || i === engs.length - 1) break;
+      if (onSwitch) onSwitch(i + 1);
+    }
+  }
+  throw last;
+}
+const engineOf = (eng) => ({ provider: eng.provider, model: eng.model });
+
+export async function turn(chatId, { text = null, ctx: uiCtx = null, model, tools = true, decisions = null } = {}, emit = () => {}, reqCtx = {}) {
   const uid = reqCtx.guest ? reqCtx.userId : null;
   const chat = needChat(chatId, uid);
   // гость: только разговор — без действий в разделах, без памяти и пожеланий владельца
   if (uid != null) { tools = false; decisions = null; }
   if (running.has(chat.id)) fail(409, 'Этот чат уже отвечает');
   const s = raw();
-  const def = defaultModel();
-  const prov = provider || chat.provider || def.prov, mdl = String(model || chat.model || (provider ? '' : def.mdl) || '').trim();
-  if (!prov) fail(400, 'Сначала подключи ИИ: добавь ключ хотя бы одного провайдера', 'nokey');
-  if (!mdl) fail(400, 'Выбери модель', 'model');
-  const cr = creds(prov);
-  if (prov !== chat.provider || mdl !== chat.model) db.prepare('UPDATE ai_chats SET provider = ?, model = ? WHERE id = ?').run(prov, mdl, chat.id);
+  // подмодель: из запроса, иначе чата, иначе по умолчанию; двигатели — только на сервере
+  const tier = SZ.tierOf(SZ.TIERS[model] ? model : chat.model, brandOf(s).tier);
+  const engs = enginesFor(tier);
+  if (!engs.length) fail(400, SZ.brandError(tier, { code: 'nokey' }), 'nokey');
+  if (chat.provider !== 'spryzen' || chat.model !== tier) db.prepare("UPDATE ai_chats SET provider = 'spryzen', model = ? WHERE id = ?").run(tier, chat.id);
   const ac = new AbortController();
   running.set(chat.id, ac);
   const ctx = { ...reqCtx, chatId: chat.id };
@@ -345,24 +412,28 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
     const list = tools ? TOOLS.filter((t) => mods.includes(t.mod)).map((t) => ({ name: t.name, description: t.d, params: t.params })) : [];
     // карта папок — один раз на ход (внутри хода ИИ и так видит, что сам создал)
     const map = uid == null && mods.includes('files') ? await filesMap() : '';
+    const sys = () => (uid != null ? guestPrompt(chatRow(chat.id), tier) : systemPrompt(chatRow(chat.id), mods, tier, map));
+    let ei = 0; // текущий двигатель: если основной упал — до конца хода держимся запасного
     for (let step = 0; step < 30; step++) {
-      emit('step', { step, provider: prov, model: mdl });
-      // умная уборка: история не влезает в бюджет — модель сама сжимает раннюю часть в сводку
+      emit('step', { step, tier });
+      // умная уборка: история не влезает в бюджет — подмодель сама сжимает раннюю часть в сводку
       const budget = (CONTEXTS[s.context] || CONTEXTS.medium).chars;
-      if (sizeOf((uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl, map)), history(chat.id)) > budget) {
+      if (sizeOf(sys(), history(chat.id, engs[ei].provider)) > budget) {
         emit('notice', { message: 'Разговор длинный — сжимаю раннюю часть в сводку (переписка остаётся целиком)…' });
-        try { if (await compact(chat.id, cr, mdl, { signal: ac.signal })) emit('compact', { upto: chatRow(chat.id).memory_upto }); }
-        catch (e) { if (ac.signal.aborted) { emit('stopped', {}); return; } emit('notice', { message: 'Не получилось сжать: ' + e.message }); }
+        try { if (await compact(chat.id, creds(engs[ei].provider), engs[ei].model, { signal: ac.signal })) emit('compact', { upto: chatRow(chat.id).memory_upto }); }
+        catch (e) { if (ac.signal.aborted) { emit('stopped', {}); return; } logEvent('ai-engine', { detail: 'сводка · ' + engs[ei].provider + '/' + engs[ei].model + ': ' + short(e.message, 300) }); emit('notice', { message: 'Не получилось сжать раннюю часть — продолжаю как есть.' }); }
       }
-      let r, part = '', first = 0;
+      let r, eng = engs[ei], part = '', first = 0;
       const t0 = Date.now(), mark = () => { if (!first) first = Date.now() - t0; };
       try {
-        r = await P.stream(cr, { model: mdl, system: (uid != null ? guestPrompt(chatRow(chat.id)) : systemPrompt(chatRow(chat.id), mods, mdl, map)), messages: history(chat.id), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks },
-          { text: (d) => { mark(); part += d; emit('text', { d }); }, tool: (name) => { mark(); emit('tool', { name }); } }, ac.signal);
+        const out = await viaEngines(tier, engs, (e) => ({ system: sys(), messages: history(chat.id, e.provider), tools: list, effort: s.effort || undefined, fallbacks: s.fallbacks }),
+          { text: (d) => { mark(); part += d; emit('text', { d }); }, tool: (name) => { mark(); emit('tool', { name }); } }, ac.signal, { from: ei });
+        ({ r, eng } = out); ei = out.i;
       } catch (e) {
-        if (ac.signal.aborted) { if (part) addMsg(chat.id, 'assistant', { text: part, tools: [], stop: 'stopped' }, prov, mdl); emit('stopped', {}); return; }
-        addMsg(chat.id, 'assistant', { text: '', error: e.message }, prov, mdl);
-        emit('error', { message: e.message });
+        if (ac.signal.aborted) { if (part) addMsg(chat.id, 'assistant', { text: part, tools: [], stop: 'stopped', engine: engineOf(eng) }, 'spryzen', tier); emit('stopped', {}); return; }
+        const message = SZ.brandError(tier, e);
+        addMsg(chat.id, 'assistant', { text: part, error: message }, 'spryzen', tier);
+        emit('error', { message });
         return;
       }
       db.prepare('UPDATE ai_chats SET tokens_in = tokens_in + ?, tokens_out = tokens_out + ? WHERE id = ?').run(r.usage.in, r.usage.out, chat.id);
@@ -371,9 +442,9 @@ export async function turn(chatId, { text = null, ctx: uiCtx = null, provider, m
       // сколько ждали первое слово / весь шаг и сколько прочитано из кеша — видно под ответом
       const ms = { first: first || Date.now() - t0, total: Date.now() - t0, in: r.usage.in, cached: r.usage.cached || 0 };
       emit('timing', { step, ...ms });
-      addMsg(chat.id, 'assistant', { text: r.text, tools: calls, ...(r.raw && !stopped ? { raw: r.raw } : {}), stop: stopped ? 'stopped' : r.stop, ms }, prov, mdl);
+      addMsg(chat.id, 'assistant', { text: r.text, tools: calls, ...(r.raw && !stopped ? { raw: r.raw } : {}), stop: stopped ? 'stopped' : r.stop, ms, engine: engineOf(eng) }, 'spryzen', tier);
       if (stopped) { emit('stopped', {}); return; }
-      if (r.stop === 'refusal') { emit('notice', { message: 'Модель отказалась отвечать на этот запрос.' }); }
+      if (r.stop === 'refusal') { emit('notice', { message: SZ.BRAND + ' не стал отвечать на этот запрос.' }); }
       if (!calls.length) { emit('done', { usage: r.usage }); return; }
       emit('calls', { calls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args, bad: !!c.bad })) });
       const ex = await execCalls(calls, ctx, emit);
@@ -403,16 +474,20 @@ function defaultModel() {
   const p = s.providers[id] || {};
   return { prov: id, mdl: (id === s.provider && s.model) || (p.favorites || [])[0] || P.PROVIDERS[id].suggest || (p.models || [])[0] || '' };
 }
-export async function quick({ prompt, text = '', provider, model, system } = {}, emit = () => {}, signal, guest = false) {
-  const s = raw(), def = defaultModel();
-  const prov = provider || def.prov, mdl = model || (provider ? '' : def.mdl);
-  if (!prov || !mdl) fail(400, 'Сначала подключи ИИ: добавь ключ и выбери модель', 'nokey');
+export async function quick({ prompt, text = '', model, system } = {}, emit = () => {}, signal, guest = false) {
+  const s = raw();
+  const tier = SZ.TIERS[model] ? model : SZ.DEFAULT_TIER;
+  const engs = enginesFor(tier);
+  if (!engs.length) fail(400, SZ.brandError(tier, { code: 'nokey' }), 'nokey');
   if (!String(prompt || '').trim()) fail(400, 'Пустой запрос');
   const msg = String(prompt) + (text ? '\n\n<text>\n' + short(text, 150000) + '\n</text>' : '');
-  const per = guest ? '' : persona(mdl);
-  const sys = (system || 'Ты помощник в личном рабочем пространстве. Выполни просьбу над текстом и верни только результат — без вступлений и пояснений, если о них не просили. Сохраняй язык и разметку markdown исходного текста.') + (per ? '\n\nТвой характер и манера (задал владелец; на формат результата не влияет):\n' + per : '');
-  const r = await P.stream(creds(prov), { model: mdl, system: sys, messages: [{ role: 'user', content: { text: msg } }], tools: [], effort: s.effort || undefined, fallbacks: s.fallbacks },
-    { text: (d) => emit('text', { d }) }, signal);
+  const task = system || 'Выполни просьбу над текстом и верни только результат — без вступлений и пояснений, если о них не просили. Сохраняй язык и разметку markdown исходного текста.';
+  const sys = SZ.identity(guest ? '' : brandOf(s).prompt, tier) + '\n\n# Задача\n' + task;
+  let r;
+  try {
+    ({ r } = await viaEngines(tier, engs, () => ({ system: sys, messages: [{ role: 'user', content: { text: msg } }], tools: [], effort: s.effort || undefined, fallbacks: s.fallbacks }),
+      { text: (d) => emit('text', { d }) }, signal));
+  } catch (e) { if (signal && signal.aborted) throw e; fail(502, SZ.brandError(tier, e)); }
   emit('done', { usage: r.usage });
   return r.text;
 }

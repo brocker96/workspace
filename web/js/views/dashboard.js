@@ -31,11 +31,11 @@
 
     /* --- ИИ: спросить или поручить прямо с главной --- */
     if (W.ai && !W.isGuest()) {
-      const q = h('input.ai-home-in', { placeholder: 'Спроси или поручи ИИ: «что у меня сегодня?», «создай заметку…», «почему тормозит сервер?»', 'aria-label': 'Вопрос ИИ', enterkeyhint: 'send' });
+      const q = h('input.ai-home-in', { placeholder: W.isPhone() ? 'Спроси SpryzenAI…' : 'Спроси или поручи SpryzenAI: «что у меня сегодня?», «создай заметку…»', 'aria-label': 'Вопрос SpryzenAI', enterkeyhint: 'send' });
       const ask = (t) => { t = (t || q.value).trim(); if (!t) { q.focus(); return; } q.value = ''; W.ai.drawer({ fresh: true, send: true, prompt: t, context: null }); };
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ask(); } });
       const chips = [['☀️ Мой день', 'Что у меня сегодня: задачи, просроченное, карточки на повторение, состояние сервера? Коротко и по пунктам.'], ['🖥 Сервер', 'Как дела у сервера? Нагрузка, диск, инциденты.'], ['📬 Почта', 'Есть ли важные непрочитанные письма?'], ['🧠 Повторить', 'Сколько карточек ждут повторения и что сегодня лучше подучить?']];
-      page.appendChild(h('div.ai-home.glass', h('div.ai-home-row', icon('sparkles'), q, h('button.ai-send', { type: 'button', 'aria-label': 'Спросить', onclick: () => ask() }, icon('send'))),
+      page.appendChild(h('div.ai-home.glass', W.greetEl ? W.greetEl(u.username, 'ai-home-greet') : null, h('div.ai-home-row', icon('sparkles'), q, h('button.ai-send', { type: 'button', 'aria-label': 'Спросить', onclick: () => ask() }, icon('send'))),
         h('div.ai-chips', chips.map(([l, t]) => h('button.ai-chip', { type: 'button', onclick: () => ask(t) }, l)), h('button.ai-chip', { type: 'button', onclick: () => W.go('#/m/ai') }, 'Все чаты →'))));
     }
 

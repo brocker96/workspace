@@ -1,4 +1,4 @@
-// ИИ в интерфейсе: поток ответа (SSE), чат-панель (на странице «ИИ» и в шторке Ctrl+J), выбор модели,
+// SpryzenAI в интерфейсе: поток ответа (SSE), чат-панель (на странице и в шторке Ctrl+J), выбор подмодели (Flash/Spark/Omen),
 // карточки действий агента и «Разрешить / Отклонить», разовые ✨-действия над текстом в любом разделе.
 // Разделы сообщают, что сейчас на экране: W.aiCtx[модуль] = () => ({ label, text, chips: [{ label, prompt }] }).
 (function () {
@@ -16,6 +16,12 @@
   A.set = (s) => { A.settings = s; document.dispatchEvent(new CustomEvent('ai:settings')); return s; };
   A.enabled = () => (A.settings ? A.settings.providers.filter((p) => p.on) : []);
   A.provName = (id) => { const p = A.settings && A.settings.providers.find((x) => x.id === id); return p ? p.name : id; };
+  A.BRAND = 'SpryzenAI';
+  A.TIERS = { flash: { name: 'Flash', icon: 'zap' }, omen: { name: 'Omen', icon: 'eye' }, spark: { name: 'Spark', icon: 'sparkles' } };
+  A.tiers = () => (A.settings && A.settings.brand && A.settings.brand.tiers) || Object.entries(A.TIERS).map(([id, t]) => ({ id, ...t, blurb: '', ready: false }));
+  A.defTier = () => (A.settings && A.settings.brand && A.settings.brand.tier) || 'spark';
+  A.tierName = (id) => (A.TIERS[id] ? A.TIERS[id].name : '');
+  A.ready = () => A.tiers().some((t) => t.ready);
   const toolInfo = (name) => (A.settings && A.settings.tools.find((t) => t.name === name)) || { name, mod: '', description: '' };
 
   /* ---------- поток ---------- */
@@ -57,91 +63,54 @@
     if (a) { e.preventDefault(); followNote(a.dataset.note); }
   });
 
-  /* ---------- характер модели ---------- */
-  A.PERSONAS = [
-    ['Тёплый друг', 'Дружелюбный и тёплый, как старший брат: поддерживаешь, хвалишь за успехи, говоришь простыми словами, можно немного смайликов в меру.'],
-    ['Холодный и краткий', 'Сдержанный и лаконичный. Без приветствий, эмоций и смайликов. Отвечай максимально коротко: факты, команды, итог.'],
-    ['Строгий эксперт', 'Строгий эксперт-инженер: точно, по пунктам, указываешь на риски и ошибки прямо, без смягчений.'],
-    ['Учитель', 'Терпеливый учитель: объясняешь шаг за шагом, с примерами и аналогиями, проверяешь, понял ли я.'],
-    ['С юмором', 'Лёгкий, остроумный, с шутками к месту, но дело делаешь чётко.'],
-  ];
-  A.persona = (model) => { const p = (A.settings && A.settings.personas) || {}, m = String(model || ''); return p[m] || p[m.replace(/^.*\//, '')] || ''; };
-  A.personaSheet = async function (model) {
-    if (!model) return;
-    await A.load().catch(() => null);
-    const ta = h('textarea.input.ai-instr', { rows: 4, placeholder: 'Каким быть этой модели: тон, длина ответов, обращение, смайлики…' }, A.persona(model));
-    const presets = h('div.chips', A.PERSONAS.map(([l, t]) => h('button.ai-chip', { type: 'button', onclick: () => { ta.value = t; ta.focus(); } }, l)));
-    return new Promise((res) => W.sheet({ title: 'Характер · ' + model, body: [h('p.faint', 'Добавляется к каждому разговору с этой моделью — в чате, в кнопках ✨ и в Telegram. У каждой модели — свой.'), presets, ta], onClose: () => res(),
-      actions: [{ label: 'Убрать', kind: 'ghost', onClick: async (c) => { try { A.set(await api.put('ai/settings', { persona: { model, text: '' } })); c(); } catch (e) { W.toast(e.message, 'bad'); } } },
-        { label: 'Сохранить', kind: 'primary', onClick: async (c) => { try { A.set(await api.put('ai/settings', { persona: { model, text: ta.value } })); c(); W.toast('Характер сохранён', 'ok'); } catch (e) { W.toast(e.message, 'bad'); } } }] }));
-  };
-
-  /* ---------- выбор модели ---------- */
-  A.pickModel = function ({ provider, model } = {}) {
+  /* ---------- выбор подмодели ---------- */
+  A.pickTier = function (cur) {
     return new Promise(async (resolve) => {
       await A.load().catch(() => null);
-      const on = A.enabled();
       let done = false;
-      if (!on.length) { if (W.aiSettings) W.aiSettings(); else W.go('#/m/ai'); return resolve(null); }
-      const q = h('input.input.sm', { placeholder: 'Поиск модели или своё название…', autocomplete: 'off', spellcheck: 'false' });
-      const list = h('div.ai-pick');
-      const choose = (p, m) => { done = true; sh.close(); resolve({ provider: p, model: m }); };
-      function draw() {
-        const s = q.value.trim().toLowerCase();
-        list.replaceChildren(...on.map((p) => {
-          const names = [...new Set([...(p.favorites || []), ...(p.suggest ? [p.suggest] : []), ...(p.models || [])])];
-          const shown = names.filter((m) => !s || m.toLowerCase().includes(s) || p.name.toLowerCase().includes(s)).slice(0, s ? 80 : 14);
-          const custom = s && !names.includes(q.value.trim()) ? h('button.ai-pick-m.custom', { type: 'button', onclick: () => choose(p.id, q.value.trim()) }, icon('plus'), 'Использовать «' + q.value.trim() + '»') : null;
-          if (!shown.length && !custom) return null;
-          return h('div.ai-pick-g', h('div.ai-pick-h', h('b', p.name), p.models.length ? h('span.faint', p.models.length + ' моделей') : h('span.faint', 'нажми «Проверить» в настройках, чтобы загрузить список')),
-            shown.map((m) => h('button.ai-pick-m' + (p.id === provider && m === model ? '.on' : ''), { type: 'button', onclick: () => choose(p.id, m) },
-              (p.favorites || []).includes(m) ? icon('sparkles') : icon('cube'), h('span.ellipsis', m), p.id === provider && m === model ? icon('check') : null)), custom);
-        }).filter(Boolean));
-        if (!list.children.length) list.append(h('p.faint', 'Ничего не нашлось'));
-      }
-      q.addEventListener('input', draw);
-      const sh = W.sheet({ title: 'Модель', body: [q, list, h('button.btn.ghost.sm', { type: 'button', onclick: () => { sh.close(); if (W.aiSettings) W.aiSettings(); } }, icon('settings'), 'Ключи и провайдеры')], onClose: () => { if (!done) resolve(null); } });
-      draw();
+      const choose = (id) => { done = true; sh.close(); resolve(id); };
+      const cards = h('div.sz-tiers', A.tiers().map((t) => h('button.sz-tier' + (t.id === cur ? '.on' : '') + (t.ready ? '' : '.off'), { type: 'button', onclick: () => choose(t.id) },
+        h('span.sz-tier-ic.sz-' + t.id, icon(t.icon || A.TIERS[t.id].icon)),
+        h('span.sz-tier-t', h('b', A.BRAND + ' ', h('span.grad-text', t.name)), t.id === A.defTier() ? h('span.badge', 'основная') : null, h('span.faint', t.blurb || '')),
+        t.id === cur ? icon('check') : null)));
+      const sh = W.sheet({ title: 'Подмодель', body: [cards, W.isGuest() ? null : h('button.btn.ghost.sm', { type: 'button', onclick: () => { sh.close(); if (W.aiSettings) W.aiSettings(); } }, icon('settings'), 'Мощности и подмодели')], onClose: () => { if (!done) resolve(null); } });
     });
   };
 
   /* ---------- чат-панель ---------- */
   A.panel = function ({ compact = false, module = '', onChat = () => {}, context = null } = {}) {
-    const S = { chat: null, busy: false, ac: null, provider: '', model: '', tools: !W.isGuest(), ctxOn: !!context, live: null };
+    const S = { chat: null, busy: false, ac: null, tier: '', tools: !W.isGuest(), ctxOn: !!context, live: null };
     const head = h('div.ai-head');
     const msgs = h('div.ai-msgs', { role: 'log', 'aria-live': 'polite' });
     const input = h('textarea.ai-in', { rows: 1, placeholder: compact ? 'Спроси или поручи что-нибудь…' : 'Напиши, что сделать: создать, найти, починить, объяснить…', 'aria-label': 'Сообщение' });
-    const modelBtn = h('button.ai-model', { type: 'button', title: 'Модель для этого чата', onclick: async () => { const r = await A.pickModel(S); if (r) await setModel(r.provider, r.model); } });
+    const modelBtn = h('button.ai-model', { type: 'button', title: 'Подмодель SpryzenAI для этого чата', onclick: async () => { const r = await A.pickTier(S.tier); if (r) await setTier(r); } });
     const toolsBtn = h('button.icon-btn.sm.ai-tools-tg', { type: 'button', onclick: () => { S.tools = !S.tools; paintBar(); W.toast(S.tools ? 'Агент может действовать в разделах' : 'Только разговор — без действий'); } }, icon('zap'));
-    const moodBtn = h('button.icon-btn.sm.ai-mood', { type: 'button', onclick: async () => { if (!S.model) return; await A.personaSheet(S.model); paintBar(); } }, icon('user'));
-    // гостю: только разговор — ни действий агента, ни характера модели (это настройки владельца)
-    if (W.isGuest()) { toolsBtn.hidden = true; moodBtn.hidden = true; }
+    // гостю: только разговор — без действий агента
+    if (W.isGuest()) toolsBtn.hidden = true;
     const ctxChip = h('button.ai-ctx', { type: 'button', hidden: true, onclick: () => { S.ctxOn = !S.ctxOn; paintBar(); } });
     const sendBtn = h('button.ai-send', { type: 'button', 'aria-label': 'Отправить', onclick: () => submit() }, icon('send'));
     const chipsRow = h('div.ai-chips');
-    const bar = h('div.ai-bar', chipsRow, h('div.ai-box', input, h('div.ai-box-row', modelBtn, moodBtn, toolsBtn, ctxChip, h('div.grow'), sendBtn)));
+    const bar = h('div.ai-bar', chipsRow, h('div.ai-box', input, h('div.ai-box-row', modelBtn, toolsBtn, ctxChip, h('div.grow'), sendBtn)));
     const el = h('div.ai-panel' + (compact ? '.compact' : ''), head, msgs, bar);
     const ctxNow = () => (typeof context === 'function' ? context() : context) || null;
 
     function paintBar() {
-      const short = (m) => String(m || '').replace(/^models\//, '').replace(/^.*\//, '');
-      modelBtn.replaceChildren(icon('sparkles'), h('span.ellipsis', S.model ? A.provName(S.provider) + ' · ' + short(S.model) : 'Выбрать модель'), icon('down'));
+      const t = S.tier || A.defTier();
+      modelBtn.replaceChildren(icon(A.TIERS[t].icon), h('span.ellipsis', A.tierName(t)), icon('down'));
+      modelBtn.dataset.tier = t;
       toolsBtn.classList.toggle('on', S.tools);
-      const per = A.persona(S.model);
-      moodBtn.hidden = !S.model; moodBtn.classList.toggle('on', !!per);
-      moodBtn.title = per ? 'Характер модели: ' + per.slice(0, 120) : 'Задать характер этой модели';
       toolsBtn.title = S.tools ? 'Действия в разделах включены' : 'Действия выключены — только разговор';
       const c = ctxNow();
       ctxChip.hidden = !c || !c.label;
-      if (c && c.label) { ctxChip.classList.toggle('on', S.ctxOn); ctxChip.replaceChildren(icon(S.ctxOn ? 'link' : 'x'), h('span.ellipsis', c.label)); ctxChip.title = S.ctxOn ? 'Модель увидит это (нажми, чтобы не отправлять)' : 'Не отправляется — нажми, чтобы приложить'; }
+      if (c && c.label) { ctxChip.classList.toggle('on', S.ctxOn); ctxChip.replaceChildren(icon(S.ctxOn ? 'link' : 'x'), h('span.ellipsis', c.label)); ctxChip.title = S.ctxOn ? 'SpryzenAI увидит это (нажми, чтобы не отправлять)' : 'Не отправляется — нажми, чтобы приложить'; }
       chipsRow.replaceChildren(...(c && c.chips && !S.busy ? c.chips.slice(0, 8).map((x) => h('button.ai-chip', { type: 'button', onclick: () => (OPEN_END.test(x.prompt) ? api_.fill(x.prompt) : submit(x.prompt)) }, x.label)) : []));
       sendBtn.replaceChildren(icon(S.busy ? 'stop' : 'send'));
       sendBtn.classList.toggle('stop', S.busy);
       sendBtn.setAttribute('aria-label', S.busy ? 'Остановить' : 'Отправить');
     }
-    async function setModel(p, m) {
-      S.provider = p; S.model = m; paintBar();
-      if (S.chat) { try { await api.put('ai/chats/' + S.chat.id, { provider: p, model: m }); } catch (e) { W.toast(e.message, 'bad'); } }
+    async function setTier(t) {
+      S.tier = t; paintBar();
+      if (S.chat) { try { await api.put('ai/chats/' + S.chat.id, { model: t }); S.chat.model = t; paintHead(); } catch (e) { W.toast(e.message, 'bad'); } }
     }
     const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(compact ? 160 : 260, input.scrollHeight) + 'px'; };
     input.addEventListener('input', autosize);
@@ -151,7 +120,7 @@
     function paintHead() {
       const c = S.chat;
       head.replaceChildren(
-        h('div.ai-head-t', h('b.ellipsis', c ? c.title : 'Новый чат'), c && (c.tokensIn || c.tokensOut) ? h('span.faint', '↑' + fmtTok(c.tokensIn) + ' ↓' + fmtTok(c.tokensOut) + ' токенов') : h('span.faint', 'история общая для всех моделей')),
+        h('div.ai-head-t', h('b.ellipsis', c ? c.title : 'Новый чат'), c && (c.tokensIn || c.tokensOut) ? h('span.faint', '↑' + fmtTok(c.tokensIn) + ' ↓' + fmtTok(c.tokensOut) + ' токенов') : h('span.faint', A.BRAND + ' ' + A.tierName(S.tier || A.defTier()))),
         h('div.ai-head-a', ...(A.headExtra ? A.headExtra(api_, compact) : [])));
     }
     const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0));
@@ -167,8 +136,8 @@
         { label: 'Заметка из мыслей', prompt: 'Создай заметку «Идеи» и запиши туда: ' },
         { label: 'Что повторить', prompt: 'Сколько карточек ждут повторения и по каким темам у меня больше всего ошибок?' },
       ]).slice(0, 6);
-      return h('div.ai-empty', h('div.ai-orb', icon('sparkles')), h('h3', 'Чем помочь?'),
-        h('p.faint', S.tools ? 'Могу не только отвечать, но и действовать: заметки, задачи, файлы, сервер, почта, учёба, VPN. Удаление, отправку и команды — только после «Разрешить».' : 'Действия выключены — просто разговор.'),
+      return h('div.ai-empty', h('div.ai-orb', icon('sparkles')), W.greetEl && W.user ? W.greetEl(W.user.username) : h('h3', 'Чем помочь?'),
+        S.tools ? null : h('p.faint', 'Действия выключены — просто разговор.'),
         h('div.ai-ideas', ideas.map((x) => h('button.ai-idea', { type: 'button', onclick: () => { if (OPEN_END.test(x.prompt)) { input.value = x.prompt; autosize(); input.focus(); } else submit(x.prompt); } }, x.label))));
     }
     function userEl(m) {
@@ -207,7 +176,7 @@
       const sec = (x) => (x / 1000).toFixed(1).replace('.', ',') + ' с';
       const ms = m.ms && m.ms.total ? h('span.ai-ms', { title: 'Ожидание первого слова / весь шаг' + (m.ms.in ? ' · из кеша прочитано ' + Math.round(100 * (m.ms.cached || 0) / m.ms.in) + '% запроса' : '') },
         icon('clock'), sec(m.ms.first) + ' / ' + sec(m.ms.total) + (m.ms.in && m.ms.cached ? ' · кеш ' + Math.round(100 * m.ms.cached / m.ms.in) + '%' : '')) : null;
-      const meta = h('div.ai-meta', m.model ? h('span', m.model) : null, ms, m.stop === 'stopped' ? h('span.badge.warn', 'остановлено') : null, m.stop === 'refusal' ? h('span.badge.warn', 'модель отказалась') : null);
+      const meta = h('div.ai-meta', m.model && A.TIERS[m.model] ? h('span.ai-meta-tier', icon(A.TIERS[m.model].icon), A.tierName(m.model)) : null, ms, m.stop === 'stopped' ? h('span.badge.warn', 'остановлено') : null, m.stop === 'refusal' ? h('span.badge.warn', 'не стал отвечать') : null);
       const err = m.error ? h('div.ai-err', icon('alert'), h('span', m.error), h('button.btn.sm', { type: 'button', onclick: () => retry() }, icon('refresh'), 'Повторить')) : null;
       const acts = h('div.ai-acts', m.text ? h('button.icon-btn.sm', { type: 'button', title: 'Копировать', onclick: () => W.copy(m.text) }, icon('copy')) : null,
         h('button.icon-btn.sm.ai-regen', { type: 'button', title: 'Ответить заново', onclick: () => retry() }, icon('refresh')));
@@ -243,20 +212,20 @@
     }
     // граница умной уборки: выше — переписка целиком у тебя, модели уходит сводка
     function memDivider(c) {
-      return h('div.ai-memdiv', h('span'), h('button', { type: 'button', title: 'Что модель помнит о начале разговора', onclick: () => memSheet() }, icon('layers'), 'Выше — в сводке для модели · вся переписка сохранена'), h('span'));
+      return h('div.ai-memdiv', h('span'), h('button', { type: 'button', title: 'Что SpryzenAI помнит о начале разговора', onclick: () => memSheet() }, icon('layers'), 'Выше — в сводке для SpryzenAI · вся переписка сохранена'), h('span'));
     }
     function memSheet() {
       const c = S.chat; if (!c) return;
       const ta = h('textarea.input.ai-instr', { rows: 12 }, c.memory || '');
-      W.sheet({ title: 'Сводка начала разговора', wide: true, body: [h('p.faint', 'Так модель видит раннюю часть чата: вместо старых сообщений — эта сводка (её пишет сам ИИ). Можно поправить. Сами сообщения остаются в истории.'), ta],
+      W.sheet({ title: 'Сводка начала разговора', wide: true, body: [h('p.faint', 'Так SpryzenAI видит раннюю часть чата: вместо старых сообщений — эта сводка (её пишет он сам). Можно поправить. Сами сообщения остаются в истории.'), ta],
         actions: [
-          { label: 'Вернуть всё целиком', kind: 'ghost', onClick: async (close) => { try { await api.put('ai/chats/' + c.id, { memory: '' }); close(); reload(); W.toast('Модели снова уходит вся переписка', 'ok'); } catch (e) { W.toast(e.message, 'bad'); } } },
+          { label: 'Вернуть всё целиком', kind: 'ghost', onClick: async (close) => { try { await api.put('ai/chats/' + c.id, { memory: '' }); close(); reload(); W.toast('SpryzenAI снова видит всю переписку', 'ok'); } catch (e) { W.toast(e.message, 'bad'); } } },
           { label: 'Сохранить', kind: 'primary', onClick: async (close) => { try { await api.put('ai/chats/' + c.id, { memory: ta.value }); close(); reload(); } catch (e) { W.toast(e.message, 'bad'); } } }] });
     }
     async function compactNow() {
       if (!S.chat || S.busy) return;
       W.toast('Сжимаю раннюю часть разговора…');
-      try { S.chat = await api.post('ai/chats/' + S.chat.id + '/compact'); paint(); W.toast('Готово — модель помнит суть, переписка цела', 'ok'); } catch (e) { W.toast(e.message, 'bad'); }
+      try { S.chat = await api.post('ai/chats/' + S.chat.id + '/compact'); paint(); W.toast('Готово — SpryzenAI помнит суть, переписка цела', 'ok'); } catch (e) { W.toast(e.message, 'bad'); }
     }
     function paint() {
       const c = S.chat;
@@ -285,10 +254,10 @@
     async function open(id) {
       if (S.busy) stop();
       await A.load().catch(() => null);
-      if (!id) { S.chat = null; S.provider = A.settings ? A.settings.provider : ''; S.model = A.settings ? A.settings.model : ''; paint(); onChat(null); return; }
+      if (!id) { S.chat = null; S.tier = A.defTier(); paint(); onChat(null); return; }
       try {
         S.chat = await api.get('ai/chats/' + id);
-        S.provider = S.chat.provider || (A.settings && A.settings.provider) || ''; S.model = S.chat.model || (A.settings && A.settings.model) || '';
+        S.tier = A.TIERS[S.chat.model] ? S.chat.model : A.defTier();
       } catch (e) { W.toast(e.message, 'bad'); S.chat = null; }
       paint(); onChat(S.chat);
     }
@@ -299,9 +268,10 @@
       if (S.busy) { stop(); return; }
       const t = (text != null ? text : input.value).trim();
       if (!t) return;
-      if (!S.model || !S.provider) { const r = await A.pickModel(S); if (!r) return; S.provider = r.provider; S.model = r.model; }
+      if (A.settings && !A.ready()) { if (W.isGuest()) W.toast('SpryzenAI пока не настроен', 'bad'); else if (W.aiSettings) W.aiSettings(); return; }
+      if (!S.tier) S.tier = A.defTier();
       if (!S.chat) {
-        try { S.chat = { ...(await api.post('ai/chats', { module, provider: S.provider, model: S.model })), messages: [] }; onChat(S.chat); }
+        try { S.chat = { ...(await api.post('ai/chats', { module, model: S.tier })), messages: [] }; onChat(S.chat); }
         catch (e) { W.toast(e.message, 'bad'); return; }
       }
       if (text == null) { input.value = ''; autosize(); }
@@ -330,7 +300,7 @@
       const flush = () => { raf = 0; if (cur) { mdInto(cur.el.md, cur.text); scroll(); } };
       block();
       try {
-        await A.stream('ai/chats/' + S.chat.id + '/send', { ...body, provider: S.provider, model: S.model, tools: S.tools }, (ev, d) => {
+        await A.stream('ai/chats/' + S.chat.id + '/send', { ...body, model: S.tier || A.defTier(), tools: S.tools }, (ev, d) => {
           if (ev === 'title') { S.chat.title = d.title; paintHead(); onChat(S.chat); }
           else if (ev === 'step') { if (cur && (cur.text || cur.el.tools.children.length)) { cur.typing.remove(); block(); } }
           else if (ev === 'text') { if (!cur) block(); cur.typing.remove(); cur.text += d.d; if (!raf) raf = requestAnimationFrame(flush); }
@@ -350,7 +320,7 @@
         if (raf) cancelAnimationFrame(raf);
         S.busy = false; S.ac = null;
         // ответ пришёл, пока смотрел в другую вкладку или окно — системное уведомление
-        if (document.hidden && W.notifyLocal) W.notifyLocal({ mod: 'ai', title: pend ? '✨ ИИ ждёт подтверждения' : '✨ ИИ ответил', body: ((cur && cur.text) || '').replace(/[#*_`>]/g, '').trim().slice(0, 160), url: location.hash, tag: 'ai:' + (S.chat && S.chat.id) });
+        if (document.hidden && W.notifyLocal) W.notifyLocal({ mod: 'ai', title: pend ? '✨ SpryzenAI ждёт подтверждения' : '✨ SpryzenAI ответил', body: ((cur && cur.text) || '').replace(/[#*_`>]/g, '').trim().slice(0, 160), url: location.hash, tag: 'ai:' + (S.chat && S.chat.id) });
         await reload();
         if (pend) scroll(true);
         dispatchChanged();
@@ -386,7 +356,7 @@
       refresh() { paintBar(); },
       destroy() { stop(); document.removeEventListener('ai:settings', onSettings); },
     };
-    const onSettings = () => { if (!S.provider && A.settings) { S.provider = A.settings.provider; S.model = A.settings.model; } paintBar(); };
+    const onSettings = () => { if (!S.tier && A.settings) S.tier = A.defTier(); paintBar(); paintHead(); };
     document.addEventListener('ai:settings', onSettings);
     paint();
     return api_;
@@ -401,7 +371,7 @@
     if (!drawer) {
       const panel = A.panel({ compact: true, module: curMod(), context: () => drawer && drawer.ctx, onChat: (c) => { try { localStorage.setItem('ws:ai-drawer', c ? String(c.id) : ''); } catch { /* */ } } });
       const close = () => { drawer.el.classList.remove('open'); setTimeout(() => { if (drawer && !drawer.el.classList.contains('open')) drawer.el.hidden = true; }, 250); };
-      const el = h('aside.ai-drawer', { hidden: true, 'aria-label': 'ИИ' }, panel.el);
+      const el = h('aside.ai-drawer', { hidden: true, 'aria-label': 'SpryzenAI' }, panel.el);
       document.body.appendChild(el);
       drawer = { el, panel, close, ctx: null };
       el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.overlay')) { e.stopPropagation(); close(); } });
@@ -468,7 +438,7 @@
 
   /* ---------- ✨ разовые действия над текстом ---------- */
   // W.ai.quick({ title, prompt, text, apply: [{ label, icon, run(result) }] }) — шторка с потоковым ответом
-  A.quick = function ({ title = 'ИИ', prompt, text = '', apply = [], system } = {}) {
+  A.quick = function ({ title = 'SpryzenAI', prompt, text = '', apply = [], system } = {}) {
     const out = h('div.md.ai-md.ai-q-out');
     const status = h('div.ai-q-st', h('div.ai-typing', h('i'), h('i'), h('i')));
     let result = '', ac = null, raf = 0;
@@ -491,7 +461,7 @@
           if (ev === 'error') W.toast(d.message, 'bad');
         }, ac.signal);
       } catch (e) {
-        status.hidden = true; btns.replaceChildren(h('button.btn.primary.sm', { type: 'button', onclick: () => { sh.close(); if (W.aiSettings) W.aiSettings(); } }, icon('settings'), 'Настроить ИИ'));
+        status.hidden = true; btns.replaceChildren(h('button.btn.primary.sm', { type: 'button', onclick: () => { sh.close(); if (W.aiSettings) W.aiSettings(); } }, icon('settings'), 'Настроить SpryzenAI'));
         out.replaceChildren(h('div.ai-err', icon('alert'), h('span', e.message)));
         return;
       }
@@ -503,7 +473,7 @@
   };
   /** ✨-кнопка: меню разовых действий + «Спросить в чате»; text() — над чем работать, actions — [{ label, icon, prompt, apply? , chat? }] */
   A.button = function ({ text = () => '', actions = [], label = '', title = 'ИИ', chat = null, cls = '' } = {}) {
-    const b = h('button.ai-btn' + (label ? '' : '.icon-only') + (cls ? '.' + cls : ''), { type: 'button', title: 'ИИ: ' + title, 'aria-label': 'ИИ' }, icon('sparkles'), label ? h('span', label) : null);
+    const b = h('button.ai-btn' + (label ? '' : '.icon-only') + (cls ? '.' + cls : ''), { type: 'button', title: 'SpryzenAI: ' + title, 'aria-label': 'SpryzenAI' }, icon('sparkles'), label ? h('span', label) : null);
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); A.menu(b, { text, actions, title, chat }); });
     return b;
   };

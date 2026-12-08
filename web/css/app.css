@@ -2946,3 +2946,47 @@ a:hover > .logo { box-shadow: 4px 4px 0 rgba(255, 255, 255, .18); }
   .nf-hide-s { display: none; }
   .nf-x { opacity: 1; }
 }
+
+/* живая фраза над полем запроса SpryzenAI (главная и новый чат) */
+.ai-home-greet { margin: 4px 0 4px; }
+.ai-home-greet h3, .ai-empty .ai-greet h3 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
+.ai-home-greet p, .ai-empty .ai-greet p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.ai-empty .ai-greet { text-align: center; max-width: 520px; }
+.ai-empty .ai-greet h3 { font-size: 22px; }
+@media (max-width: 640px) { .ai-home-greet h3 { font-size: 18px; } .ai-empty .ai-greet h3 { font-size: 19px; } .ai-home-greet p, .ai-empty .ai-greet p { font-size: 13px; } }
+
+/* ---------- SpryzenAI: подмодели ---------- */
+.sz-tiers { display: grid; gap: 8px; margin: 6px 0 12px; }
+.sz-tier { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .03); color: var(--text); text-align: left; transition: border-color .15s, background .15s; }
+.sz-tier:hover { border-color: var(--line-2); background: rgba(255, 255, 255, .06); }
+.sz-tier.on { border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .07); }
+.sz-tier.off { opacity: .55; }
+.sz-tier > .ic:last-child { width: 16px; height: 16px; flex: none; }
+.sz-tier-t { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.sz-tier-t b { font-size: 15px; font-weight: 650; }
+.sz-tier-t .badge { justify-self: start; }
+.sz-tier-t .faint { font-size: 12.5px; }
+.sz-tier-ic { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 10px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .05); }
+.sz-tier-ic .ic { width: 18px; height: 18px; }
+.sz-tier-ic.sz-flash { background: linear-gradient(135deg, rgba(255, 214, 102, .22), rgba(255, 255, 255, .03)); }
+.sz-tier-ic.sz-spark { background: linear-gradient(135deg, rgba(168, 139, 255, .28), rgba(120, 200, 255, .12)); box-shadow: 0 0 18px rgba(168, 139, 255, .25); }
+.sz-tier-ic.sz-omen { background: linear-gradient(135deg, rgba(90, 120, 255, .22), rgba(255, 255, 255, .03)); }
+.ai-meta-tier { display: inline-flex; align-items: center; gap: 4px; }
+.ai-meta-tier .ic { width: 12px; height: 12px; }
+.sz-hero { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .03); }
+.sz-hero b { font-size: 17px; }
+.sz-hero-ic { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 12px; background: linear-gradient(135deg, rgba(168, 139, 255, .3), rgba(120, 200, 255, .12)); }
+.sz-prompt { display: grid; gap: 8px; }
+.sz-prompt-ta { font: 12.5px/1.5 var(--mono); min-height: 220px; }
+.sz-set-tiers { display: grid; gap: 10px; }
+.sz-def { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.sz-tcard { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.sz-tcard-h { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sz-tcard-h .sz-tier-ic { width: 30px; height: 30px; border-radius: 8px; }
+.sz-tcard-h .sz-tier-ic .ic { width: 15px; height: 15px; }
+.sz-tcard > p { margin: 0; font-size: 12.5px; }
+.sz-eng { display: grid; grid-template-columns: 70px minmax(110px, 160px) 1fr auto auto; gap: 6px; align-items: center; }
+.sz-eng.off { opacity: .55; }
+.sz-eng-n { font-size: 11.5px; color: var(--muted); }
+.sz-tcard > .btn { justify-self: start; }
+@media (max-width: 640px) { .sz-eng { grid-template-columns: 1fr 1fr auto auto; } .sz-eng-n { grid-column: 1 / -1; } }
