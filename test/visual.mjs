@@ -39,7 +39,7 @@ const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', pa
   stdio: ['ignore', 'pipe', 'pipe'] });
 srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
 async function done(c) { if (browser) await browser.close().catch(() => {}); srv.kill(); llm.close(); await sleep(300); fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 5 }); if (c === 2) console.error(log.slice(-2000)); process.exit(c); }
-for (let i = 0; i < 80 && !/слушает http/.test(log); i++) await sleep(100);
+for (let i = 0; i < 300 && !/слушает http/.test(log); i++) await sleep(100);
 const { hotp } = await import(path.join(ROOT, 'server/lib/auth.js'));
 let cookie = '';
 const api = async (m, p, b) => { const r = await fetch(BASE + '/api/' + p, { method: m, headers: { 'x-ws': '1', 'content-type': 'application/json', cookie }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; const j = await r.json().catch(() => ({})); j._status = r.status; return j; };
@@ -48,7 +48,7 @@ await api('POST', 'setup/finish', { ticket: st.ticket, code: hotp(st.secret, Mat
 
 /* ---------- данные «как в жизни», с длинными строками ---------- */
 const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-await api('POST', 'notes', { title: 'Workspace — план на зиму и очень длинное название заметки, которое не влезет', folder: 'Проекты', body: '# План\n\n- [ ] бэкапы #сервер #очень-длинный-тег-без-пробелов\n- [x] шлюз\n\n```bash\nsudo apt update && sudo apt upgrade -y && sudo apt autoremove -y\n```\n\n[[Сервер]]' });
+const n1 = await api('POST', 'notes', { title: 'Workspace — план на зиму и очень длинное название заметки, которое не влезет', folder: 'Проекты', body: '# План\n\n- [ ] бэкапы #сервер #очень-длинный-тег-без-пробелов\n- [x] шлюз\n\n```bash\nsudo apt update && sudo apt upgrade -y && sudo apt autoremove -y\n```\n\n[[Сервер]]' });
 await api('POST', 'notes', { title: 'Сервер', folder: 'Проекты', body: 'VPS 2 ядра, 4 ГБ. https://example.com/очень/длинный/путь/без/пробелов/который/может/вылезти/за/экран/телефона' });
 const proj = await api('POST', 'tasks/projects', { name: 'Workspace', color: '#3b82f6' });
 await api('POST', 'tasks', { title: 'Продлить домен brocker96.bio до конца года и проверить DNS-записи для почты', due: day(-1), priority: 3, project: proj.id || (proj.project && proj.project.id) });
@@ -69,6 +69,9 @@ db.prepare('INSERT INTO alerts (key, level, title, text, ts, resolved) VALUES (?
 db.close();
 await sleep(300);
 
+const noteId = n1.id || (n1.note && n1.note.id);
+const L = await api('GET', 'learn'); const learnId = ((L.items || [])[0] || {}).id;
+
 /* ---------- экраны ---------- */
 const VPS = [
   { n: '360', w: 360, h: 740, phone: true }, { n: '375', w: 375, h: 667, phone: true }, { n: '390', w: 390, h: 844, phone: true },
@@ -82,10 +85,14 @@ const SCREENS = [
   ...['security', 'access', 'sessions', 'guests', 'telegram', 'log', 'about'].map((t) => ['settings-' + t, '#/settings/' + t]),
   ['ai-drawer', '#/m/monitor', openAi],
   ['ai-drawer-chat', '#/m/monitor', async (p) => { await openAi(p); const ta = p.locator('.open textarea').first(); await ta.fill('Что с сервером? Разбери инциденты и скажи что делать'); await ta.press('Enter'); await p.getByText('Слово-без-пробелов').first().waitFor({ timeout: 8000 }).catch(() => {}); await p.waitForTimeout(600); }],
+  ['note-open', '#/m/notes/' + noteId], ['learn-item', '#/m/learn/i' + learnId], ['learn-review', '#/m/learn/review'],
+  ['task-open', '#/m/tasks', async (p) => { await p.locator('.td-title, .td-row b, .td-t').first().click().catch(() => {}); await p.waitForTimeout(600); }],
+  ['vpn-device', '#/m/vpn', async (p) => { await p.getByRole('button', { name: /QR|Подключить|Ссылка/ }).first().click().catch(() => {}); await p.waitForTimeout(700); }],
   ['palette', '#/', async (p) => { await p.evaluate(() => W.palette()); await p.waitForTimeout(400); }],
   ['add-check', '#/m/monitor/checks', async (p) => { await p.evaluate(() => W.addCheck('http')); await p.waitForTimeout(500); }],
   ['guest-invite', '#/settings/guests', async (p) => { await p.getByRole('button', { name: 'Пригласить' }).first().click(); await p.waitForTimeout(500); }],
   ['more', '#/', async (p, vp) => { if (!vp.phone || vp.w > 820) return 'skip'; await p.locator('.tabbar .tab', { hasText: 'Ещё' }).click(); await p.waitForTimeout(500); }],
+  ['login', '#/login', async (p) => { await p.context().clearCookies(); await p.reload(); await p.waitForTimeout(800); }],
 ].filter(([n]) => !ONLY.length || ONLY.some((o) => n.startsWith(o)));
 
 /* ---------- детектор (в странице) ---------- */
