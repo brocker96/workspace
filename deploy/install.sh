@@ -201,6 +201,24 @@ fi
 # отдельный пользователь: свои программы не видят базу, пароли и настройки Workspace
 id wsrun >/dev/null 2>&1 || useradd --system --home "$RUN_HOME" --shell /usr/sbin/nologin wsrun
 install -d -m 0750 -o wsrun -g wsrun "$RUN_HOME"
+# песочница для серверов, к которым есть доступ у гостей: их код (плагины, npm-скрипты) пишет гость,
+# и такой процесс видит только папку своего сервера (bubblewrap), а не все файлы и раннер
+apt-get install -y -qq bubblewrap >/dev/null
+bwrap_ok() { setpriv --reuid="$(id -u wsrun)" --regid="$(id -g wsrun)" --clear-groups bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --unshare-pid true >/dev/null 2>&1; }
+# Ubuntu 24.04+ пускает в user namespaces только программы с профилем AppArmor — даём такой профиль bwrap
+if ! bwrap_ok && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && command -v apparmor_parser >/dev/null; then
+  cat > /etc/apparmor.d/workspace-bwrap <<'AA'
+abi <abi/4.0>,
+include <tunables/global>
+profile workspace-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/workspace-bwrap>
+}
+AA
+  apparmor_parser -r /etc/apparmor.d/workspace-bwrap >/dev/null 2>&1 || true
+fi
+if bwrap_ok; then ok "Песочница для гостевых серверов (bubblewrap)"
+else echo "  ${c_err}!${c_0} bubblewrap не запускается — серверы, к которым есть доступ у гостей, не стартуют, пока это не исправить"; fi
 install -d -m 0700 -o workspace -g workspace "$FILES_DIR"
 # общий доступ к папке файлов через ACL: оба пользователя читают и пишут файлы друг друга
 setfacl -m u:wsrun:--x "$DATA_DIR"

@@ -193,6 +193,18 @@ try {
   for (let i = 0; i < 40 && !edits.length; i++) await sleep(150);
   const dnow = await api('GET', 'notes/' + day.id);
   ok(/- \d\d:\d\d Купить молоко\n  и хлеб к ужину/.test(dnow.body) && !(await api('GET', 'notes?folder=' + encodeURIComponent('Входящие'))).notes.length, '«В заметку дня»: дописано в заметку дня, из «Входящих» убрано');
+  // группа: писать туда может любой участник — только оповещения и состояние
+  await api('PUT', 'settings/telegram', { chats: [{ id: '111', name: 'я' }, { id: '-100777', name: 'группа' }] });
+  sent.length = 0;
+  updates = [{ update_id: 4, message: { message_id: 8, chat: { id: -100777 }, from: { id: 555 }, text: 'секретик в группе' } },
+    { update_id: 5, message: { message_id: 9, chat: { id: -100777 }, from: { id: 555 }, text: '/ai покажи мои заметки' } },
+    { update_id: 6, message: { message_id: 10, chat: { id: -100777 }, from: { id: 555 }, text: '/today' } },
+    { update_id: 7, callback_query: { id: 'q2', data: 'nd:1', message: { message_id: 11, chat: { id: -100777 }, text: 'x' } } }];
+  for (let i = 0; i < 40 && sent.filter((x) => x.chat_id === -100777 || x.chat_id === '-100777').length < 2; i++) await sleep(150);
+  await sleep(300);
+  const toGroup = sent.filter((x) => String(x.chat_id) === '-100777');
+  ok(!(await api('GET', 'notes?q=' + encodeURIComponent('секретик'))).notes.length, 'группа: обычный текст в заметки не пишет');
+  ok(toGroup.length === 2 && toGroup.every((x) => /только присылаю оповещения/.test(x.text)), 'группа: /ai и /today — отказ, без ответа по делу');
 
   console.log('\nВсе проверки заметок пройдены ✔');
   await done(0);

@@ -19,7 +19,8 @@
   function inline(src, o) {
     const keep = [];
     const put = (html) => '\u0000' + (keep.push(html) - 1) + '\u0000';
-    let s = esc(src);
+    // \u0000 — служебный знак для вставок ниже; в самом тексте его быть не должно (иначе чужая вставка попадёт в атрибут)
+    let s = esc(String(src).replace(/\u0000/g, ''));
     s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, __, c) => put('<code>' + c.trim() + '</code>'));
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, u) => { const url = safeUrl(u, { image: true }); return url ? put('<img src="' + esc(url) + '" alt="' + alt + '" loading="lazy">') : m; });
     s = s.replace(/\[\[([^[\]|#\n]+)(#[^[\]|\n]*)?(?:\|([^[\]\n]*))?\]\]/g, (_, t, hd, alias) => {

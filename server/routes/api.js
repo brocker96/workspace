@@ -55,13 +55,13 @@ export function registerApi(r) {
     const prob = A.passwordProblem(password);
     if (prob) fail(400, prob);
     const secret = A.newTotpSecret();
-    const ticket = A.newTicket({ name, pass: A.hashPassword(password), secret }, 20 * 60e3);
+    const ticket = A.newTicket('setup', { name, pass: A.hashPassword(password), secret }, 20 * 60e3);
     return { ticket, secret, uri: A.totpUri(secret, name, ISSUER) };
   }, { public: true });
 
   r.post('/api/setup/finish', (ctx) => {
     if (A.hasOwner()) fail(409, 'Workspace уже настроен');
-    const t = A.getTicket(ctx.body.ticket);
+    const t = A.getTicket(ctx.body.ticket, 'setup');
     if (!t) fail(400, 'Время вышло — начни установку заново');
     const step = A.checkTotp(t.data.secret, ctx.body.code);
     if (!step) { if (++t.tries > 6) A.dropTicket(ctx.body.ticket); fail(400, 'Код не подошёл. Проверь время на телефоне и введи свежий код'); }
@@ -89,14 +89,14 @@ export function registerApi(r) {
       if (A.throttled(key)) loginAlert('fail', ctx, 'Вход с этого адреса временно заблокирован после серии ошибок');
       fail(401, 'Неверный логин или пароль');
     }
-    return { ticket: A.newTicket({ uid: u.id }) };
+    return { ticket: A.newTicket('login', { uid: u.id }) };
   }, { public: true });
 
   r.post('/api/login/code', (ctx) => {
     const key = 'login:' + ctx.ip;
     const wait = A.throttled(key);
     if (wait) fail(429, 'Слишком много попыток. Попробуй через ' + Math.ceil(wait / 60) + ' мин.');
-    const t = A.getTicket(ctx.body.ticket);
+    const t = A.getTicket(ctx.body.ticket, 'login');
     if (!t) fail(400, 'Время вышло — войди заново');
     const u = userById(t.data.uid);
     const code = String(ctx.body.code || '').trim();

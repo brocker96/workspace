@@ -298,6 +298,8 @@ async function argvOf(s, dir) {
   if (!cmd) fail(400, 'Не указана команда запуска', 'no-cmd');
   return ['bash', '-c', cmd];
 }
+/** у сервера есть гости → его код (плагины, npm-скрипты) мог написать гость: запуск в песочнице, видна только своя папка */
+const guestCode = (s, dir) => (db.prepare('SELECT 1 FROM server_access WHERE server_id = ? LIMIT 1').get(s.id) ? { dir } : undefined);
 function envOf(s) {
   const env = {};
   if (s.ports[0]) { env.PORT = String(s.ports[0].port); env.SERVER_PORT = env.PORT; }
@@ -318,7 +320,7 @@ async function spawnServer(s) {
   const argv = await argvOf(s, dir);
   const x = S(s.id);
   x.stopping = false; x.note = ''; x.cpu = null;
-  await R.run({ id: jobId(s.id), argv, cwd: dir, env: envOf(s), pty: false, meta: { kind: 'server', sid: s.id, name: s.name, stop: KINDS[s.kind].stop || null, sig: KINDS[s.kind].sig || null } });
+  await R.run({ id: jobId(s.id), argv, cwd: dir, env: envOf(s), pty: false, sandbox: guestCode(s, dir), meta: { kind: 'server', sid: s.id, name: s.name, stop: KINDS[s.kind].stop || null, sig: KINDS[s.kind].sig || null } });
   x.started = Date.now();
   // Velocity при первом запуске сам создаёт velocity.toml с портом 25577 — подставим наш и перезапустим
   if (s.kind === 'velocity') watchVelocity(s.id);
@@ -383,7 +385,7 @@ export async function deps(id) {
   const j = R.get(depsId(s.id));
   if (j && j.running) fail(409, 'Установка уже идёт');
   if (j) await R.forget(depsId(s.id));
-  await R.run({ id: depsId(s.id), argv: ['bash', '-c', cmd], cwd: dir, pty: true, cols: 120, rows: 30, meta: { kind: 'server-deps', sid: s.id, name: s.name } });
+  await R.run({ id: depsId(s.id), argv: ['bash', '-c', cmd], cwd: dir, pty: true, sandbox: guestCode(s, dir), cols: 120, rows: 30, meta: { kind: 'server-deps', sid: s.id, name: s.name } });
   return { id: depsId(s.id) };
 }
 

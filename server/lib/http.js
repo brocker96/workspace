@@ -8,9 +8,11 @@ export class HttpError extends Error {
 }
 export const fail = (status, message, code, data) => { throw new HttpError(status, message, code, data); };
 
+/** decodeURIComponent без исключения на кривой %-кодировке (иначе любой мусор в cookie или URL — 500) */
+export const decode = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 export function parseCookies(req) {
   const out = {};
-  (req.headers.cookie || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); });
+  (req.headers.cookie || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) { const v = decode(p.slice(i + 1).trim()); if (v != null) out[p.slice(0, i).trim()] = v; } });
   return out;
 }
 export function clientIp(req) {
@@ -57,7 +59,11 @@ export function router() {
     for (const r of routes) {
       if (r.method !== method) continue;
       const m = r.re.exec(p);
-      if (m) return { route: r, params: Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])])) };
+      if (m) {
+        const params = Object.fromEntries(r.keys.map((k, i) => [k, decode(m[i + 1])]));
+        if (Object.values(params).includes(null)) fail(400, 'Неверный адрес');
+        return { route: r, params };
+      }
     }
     return null;
   };
@@ -68,7 +74,9 @@ export function router() {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const WEB = path.join(config.root, 'web');
 export function serveStatic(req, res, urlPath) {
-  let rel = decodeURIComponent(urlPath).replace(/\\/g, '/');
+  let rel = decode(urlPath);
+  if (rel == null || rel.includes('\0')) return false;
+  rel = rel.replace(/\\/g, '/');
   if (rel === '/' || rel === '') rel = '/index.html';
   const file = path.normalize(path.join(WEB, rel));
   if (!file.startsWith(WEB + path.sep)) return false;
