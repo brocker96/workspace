@@ -25,6 +25,7 @@
   function appMeta(app, params = {}) {
     if (app === 'term') return { title: params.title || 'Терминал', icon: 'terminal' };
     if (app === 'store') return { title: 'Магазин', icon: 'package' };
+    if (app === 'gui') return { title: params.title || 'Программа', icon: 'monitor' };
     if (app === 'look') return { title: 'Оформление', icon: 'image' };
     const m = W.mod(app.slice(2));
     return m ? { title: m.title, icon: m.icon } : { title: 'Окно', icon: 'grid' };
@@ -94,6 +95,7 @@
     // содержимое
     if (app === 'store') body.append(storeView(win));
     else if (app === 'look') body.append(lookView());
+    else if (app === 'gui') body.append(guiView(win));
     else {
       const fr = h('iframe.dw-frame', { src: frameSrc(win), title: win.title, allow: 'clipboard-read; clipboard-write; fullscreen' });
       win.frame = fr;
@@ -139,6 +141,7 @@
       paintBar(); save();
     }
     if (win.frame) { try { if (!win.frame.contentDocument.hasFocus()) win.frame.contentWindow.focus(); } catch { /* */ } }
+    if (win.gui && win.gui.rfb) { try { win.gui.rfb.focus(); } catch { /* */ } guiPaste(win); }
   }
   function topWin() { return D.wins.filter((x) => x.ws === D.ws && !x.min).sort((a, b) => b.z - a.z)[0] || null; }
   function minimize(win) {
@@ -160,9 +163,11 @@
     if (!force) {
       let busy = false;
       try { const cw = win.frame && win.frame.contentWindow; busy = !!(cw && cw.W && cw.W.tabs && cw.W.tabs.list().some((t) => t.view && t.view.tabBusy && t.view.tabBusy())); } catch { /* */ }
+      if (win.app === 'gui' && win.gui && win.gui.live) busy = true; // программа запущена — несохранённое в ней пропадёт
       if (busy && !(await W.confirm('Закрыть «' + win.title + '»?', 'В окне есть несохранённое или запущенное — оно пропадёт.', 'Закрыть', true))) return;
     }
     if (win.app === 'term' && win.params.sid) api.del('term/sessions/' + win.params.sid).catch(() => {});
+    if (win.app === 'gui') guiStop(win);
     if (win.app === 'store' && D.store && D.store.win === win) D.store = null;
     win.el.remove();
     D.wins.splice(D.wins.indexOf(win), 1);
@@ -306,7 +311,7 @@
     if (D.apps && Date.now() - D.appsAt < 60e3) return D.apps;
     const [a, f] = await Promise.all([api.get('desktop/apps').catch(() => ({ items: [] })), api.get('desktop/apt/featured').catch(() => ({ items: [] }))]);
     const seen = new Set(), out = [];
-    for (const x of f.items) if (x.installed) { seen.add(x.pkg); out.push({ name: x.name, d: x.d, run: x.run, term: true }); }
+    for (const x of f.items) if (x.installed && x.run) { seen.add(x.pkg); out.push({ name: x.name, d: x.d, run: x.run, term: !x.gui }); }
     for (const x of a.items) if (!seen.has(x.id)) out.push({ name: x.name, d: x.comment, run: x.exec, term: x.terminal });
     D.apps = out; D.appsAt = Date.now();
     return out;
@@ -329,7 +334,7 @@
       { g: 'Система', ic: 'package', label: 'Магазин программ', run: () => openSingle('store') },
       { g: 'Система', ic: 'image', label: 'Оформление и обои', run: () => openSingle('look') },
       { g: 'Система', ic: 'settings', label: 'Настройки Workspace', run: () => openWin('m:settings') },
-      ...progs.map((p) => ({ g: 'Программы', ic: p.term ? 'terminal' : 'monitor', label: p.name, sub: p.d, hint: p.term ? '' : 'графическая — скоро', dis: !p.term, run: () => openWin('term', { run: p.run, title: p.name }) })),
+      ...progs.map((p) => ({ g: 'Программы', ic: p.term ? 'terminal' : 'monitor', label: p.name, sub: p.d, run: () => openWin(p.term ? 'term' : 'gui', { run: p.run, title: p.name }) })),
     ];
     const draw = () => {
       const q = inp.value.trim().toLowerCase();
@@ -368,6 +373,134 @@
     return openWin(app);
   }
 
+
+  /* ---------- графические программы ----------
+   * Программа работает на сервере в своём X-сервере (Xvnc), картинку рисует noVNC. Подключение — по SSH
+   * к тому же серверу, что и терминал (свой VPS по умолчанию). Сессия переживает перезагрузку страницы. */
+  let RFB = null;
+  const guiUrl = (q) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/desktop/gui/ws' + (q || '');
+  /** канал для noVNC: двоичные кадры — ему, служебные текстовые (выход программы) — нам */
+  class Chan {
+    constructor(ws, onText) {
+      this.ws = ws; ws.binaryType = 'arraybuffer'; this.protocol = ''; this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+      ws.onmessage = (e) => { if (typeof e.data === 'string') { try { onText(JSON.parse(e.data)); } catch { /* */ } return; } if (this.onmessage) this.onmessage(e); };
+      ws.onclose = (e) => { if (this.onclose) this.onclose(e); };
+      ws.onerror = (e) => { if (this.onerror) this.onerror(e); };
+    }
+    get readyState() { return this.ws.readyState; }
+    get binaryType() { return this.ws.binaryType; }
+    set binaryType(v) { this.ws.binaryType = v; }
+    send(d) { this.ws.send(d); }
+    close() { this.ws.close(); }
+  }
+  function guiView(win) {
+    const screen = h('div.gv-screen');
+    const st = h('div.gv-st');
+    win.gui = { screen, st, rfb: null, ws: null, live: false, tries: 0 };
+    requestAnimationFrame(() => guiStart(win));
+    return h('div.gv', screen, st);
+  }
+  function guiStatus(win, text, kind, buttons) {
+    const g = win.gui; if (!g) return;
+    g.st.hidden = !text;
+    if (!text) return;
+    g.st.className = 'gv-st ' + (kind || '');
+    g.st.replaceChildren(h('div.gv-card', kind === 'wait' ? h('span.spin') : icon(kind === 'bad' ? 'alert' : 'monitor'), h('p', text), buttons && buttons.length ? h('div.row', buttons) : null));
+  }
+  const gBtn = (label, ic, fn, cls = '') => h('button.btn.sm' + cls, { type: 'button', onclick: fn }, icon(ic), label);
+  async function guiStart(win) {
+    const g = win.gui; if (!g || !win.el.isConnected) return;
+    guiStatus(win, 'Запускаю «' + win.title + '»…', 'wait');
+    if (!RFB) {
+      try { RFB = (await import('/novnc/core/rfb.js')).default; }
+      catch { guiStatus(win, 'На сервере Workspace нет noVNC — он рисует программы в окне. Обнови Workspace (install.sh ставит пакет novnc).', 'bad', [gBtn('Ещё раз', 'refresh', () => guiStart(win))]); return; }
+    }
+    if (win.params.gid) {
+      const ws = new WebSocket(guiUrl('?id=' + encodeURIComponent(win.params.gid)));
+      g.ws = ws;
+      ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') return;
+        const m = JSON.parse(e.data);
+        if (m.t === 'ready') guiConnect(win, ws);
+        else if (m.t === 'exit' || (m.t === 'error' && m.code === 'gone')) guiEnded(win, m);
+        else if (m.t === 'error') guiStatus(win, m.msg, 'bad', [gBtn('Ещё раз', 'refresh', () => guiStart(win))]);
+      };
+      ws.onclose = () => { if (g.ws === ws && !g.rfb && !g.ended) guiRetry(win); };
+      return;
+    }
+    if (!win.params.run) { guiStatus(win, 'Не знаю, какую программу запустить', 'bad'); return; }
+    const list = await W.hosts.refresh().catch(() => []);
+    const ho = list.find((x) => x.id === win.params.host) || list.find((x) => /^(127\.0\.0\.1|localhost|::1)$/.test(x.host)) || list[0];
+    if (!ho) { guiStatus(win, 'Программы запускаются на сервере по SSH. Добавь свой сервер (адрес 127.0.0.1 — этот же VPS).', '', [gBtn('Добавить сервер', 'plus', () => W.hosts.sheet(null, (x) => { win.params.host = x.id; guiStart(win); }), '.primary')]); return; }
+    let lastErr = null, readyMsg = null, ws = null;
+    const okk = await W.hosts.withTrust(ho, (creds, trust) => new Promise((resolve, reject) => {
+      ws = new WebSocket(guiUrl());
+      g.ws = ws;
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'open', host: ho.id, ...creds, trust, cmd: win.params.run, w: Math.round(g.screen.clientWidth), h: Math.round(g.screen.clientHeight) }));
+      ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') return;
+        const m = JSON.parse(e.data);
+        if (m.t === 'ready') { readyMsg = m; resolve(); }
+        else if (m.t === 'error') { lastErr = Object.assign(new Error(m.msg), { code: m.code, data: m.data }); reject(lastErr); }
+        else if (m.t === 'exit') { readyMsg = m; resolve(); }
+      };
+      ws.onclose = () => { if (!readyMsg) reject(lastErr || Object.assign(new Error('Соединение прервалось'), { code: 'net' })); };
+    })).catch(() => false);
+    if (!win.gui) { if (ws) ws.close(); return; }
+    if (!okk || !readyMsg) {
+      const missing = lastErr && lastErr.code === 'gui-missing';
+      guiStatus(win, lastErr ? lastErr.message : 'Не запустилось', 'bad', [missing ? gBtn('Открыть «Магазин»', 'package', () => openSingle('store'), '.primary') : null, gBtn('Ещё раз', 'refresh', () => guiStart(win))].filter(Boolean));
+      return;
+    }
+    if (readyMsg.t === 'exit') { guiEnded(win, readyMsg); return; }
+    win.params.gid = readyMsg.id; win.params.host = readyMsg.host; save();
+    guiConnect(win, ws);
+  }
+  function guiConnect(win, ws) {
+    const g = win.gui; if (!g) { ws.close(); return; }
+    g.screen.replaceChildren();
+    const chan = new Chan(ws, (m) => { if (m.t === 'exit') guiEnded(win, m); });
+    let rfb;
+    try { rfb = new RFB(g.screen, chan, { shared: true }); } catch (e) { guiStatus(win, 'noVNC: ' + e.message, 'bad'); return; }
+    ws.send(JSON.stringify({ t: 'go' }));
+    g.rfb = rfb;
+    rfb.scaleViewport = false; rfb.resizeSession = true; rfb.clipViewport = false; rfb.background = '#0a0a0b';
+    rfb.addEventListener('connect', () => { g.live = true; g.tries = 0; guiStatus(win, ''); if (D.focus === win) rfb.focus(); });
+    rfb.addEventListener('disconnect', () => { g.rfb = null; g.live = false; if (!g.ended && win.gui) guiRetry(win); });
+    // буфер обмена: скопировал в программе — лежит и в твоём буфере
+    rfb.addEventListener('clipboard', (e) => { g.clip = e.detail.text; if (navigator.clipboard) navigator.clipboard.writeText(e.detail.text).catch(() => {}); });
+  }
+  /** вставить в программу то, что сейчас в буфере компьютера (если браузер разрешит прочитать) */
+  async function guiPaste(win) {
+    const g = win.gui; if (!g || !g.rfb || !navigator.clipboard || !navigator.clipboard.readText) return;
+    try { const t = await navigator.clipboard.readText(); if (t && t !== g.clip && g.rfb) { g.clip = t; g.rfb.clipboardPasteFrom(t); } } catch { /* браузер не дал — не страшно */ }
+  }
+  /** связь пропала — возвращаемся к той же программе (1, 2, 4… до 15 с) */
+  function guiRetry(win) {
+    const g = win.gui; if (!g || !win.el.isConnected) return;
+    const wait = Math.min(15000, 1000 * 2 ** Math.min(g.tries++, 4));
+    guiStatus(win, 'Связь с программой пропала — переподключаюсь…', 'wait', [gBtn('Сейчас', 'refresh', () => { clearTimeout(g.timer); guiStart(win); })]);
+    clearTimeout(g.timer); g.timer = setTimeout(() => guiStart(win), wait);
+  }
+  function guiEnded(win, m) {
+    const g = win.gui; if (!g) return;
+    g.ended = true; g.live = false; clearTimeout(g.timer);
+    if (g.rfb) { try { g.rfb.disconnect(); } catch { /* */ } g.rfb = null; }
+    delete win.params.gid; save();
+    const out = m && m.out ? m.out.trim() : '';
+    guiStatus(win, m && m.t === 'error' ? 'Программа уже закрыта' : 'Программа закрылась' + (m && m.code ? ' (код ' + m.code + ')' : ''), '',
+      [gBtn('Запустить снова', 'play', () => { g.ended = false; guiStart(win); }, '.primary'), gBtn('Закрыть окно', 'x', () => closeWin(win, true))]);
+    if (out) { const card = g.st.querySelector('.gv-card'); card.insertBefore(h('pre.gv-out', out), card.querySelector('.row')); }
+  }
+  function guiStop(win) {
+    const g = win.gui; if (!g) return;
+    g.ended = true; clearTimeout(g.timer);
+    if (g.rfb) { try { g.rfb.disconnect(); } catch { /* */ } }
+    if (g.ws) { try { g.ws.close(); } catch { /* */ } }
+    if (win.params.gid) api.del('desktop/gui/' + win.params.gid).catch(() => {});
+    win.gui = null;
+  }
+
   /* ---------- Магазин ---------- */
   function storeView(win) {
     const S = { win, q: '', view: 'featured', featured: null, results: null, busyPkg: null };
@@ -404,9 +537,9 @@
         h('div.ds-ic', (x.name || x.pkg).slice(0, 1).toUpperCase()),
         h('div.grow', h('div.row', h('b', x.name || x.pkg), x.name && x.name !== x.pkg ? h('code.faint', x.pkg) : null, x.installed ? h('span.badge.ok', '✓ ' + x.installed.split(/[-+~]/)[0]) : null),
           h('span.ds-d', x.d || '')),
-        x.installed ? [run ? h('button.btn.sm', { type: 'button', onclick: () => openWin('term', { run, title: x.name || x.pkg }) }, icon('play'), 'Открыть') : null,
+        x.installed ? [run ? h('button.btn.sm', { type: 'button', onclick: () => openWin(x.gui || (f && f.gui) ? 'gui' : 'term', { run, title: x.name || x.pkg }) }, icon('play'), 'Открыть') : null,
           x.protected ? null : h('button.btn.sm.ghost', { type: 'button', disabled: busy, title: 'Удалить', 'aria-label': 'Удалить ' + x.pkg, onclick: () => doApt('remove', [x.pkg]) }, icon('trash'))]
-          : h('button.btn.sm.primary', { type: 'button', disabled: busy, onclick: () => doApt('install', [x.pkg]) }, icon('download'), 'Установить'));
+          : h('button.btn.sm.primary', { type: 'button', disabled: busy, onclick: () => doApt('install', (f && f.pkgs) || [x.pkg]) }, icon('download'), x.base ? 'Включить графику' : 'Установить'));
     }
     function paint() {
       if (S.results) { list.replaceChildren(...(S.results.length ? S.results.map(item) : [h('div.ds-empty', 'В apt ничего не нашлось')])); return; }
@@ -414,7 +547,10 @@
       const src = S.view === 'installed' ? S.featured.filter((x) => x.installed) : S.featured;
       if (!src.length) { list.replaceChildren(h('div.ds-empty', 'Из витрины пока ничего не установлено. Найди что угодно в apt через поиск.')); return; }
       const cats = [...new Set(src.map((x) => x.cat))];
-      list.replaceChildren(...cats.flatMap((c) => [h('div.ds-cat', c), ...src.filter((x) => x.cat === c).map(item)]));
+      const base = S.featured.find((x) => x.base);
+      list.replaceChildren(...cats.flatMap((c) => [h('div.ds-cat', c),
+        c === 'Графика' && base && !base.installed && S.view !== 'installed' ? h('p.ds-gnote', 'Сначала «Включить графику» — один раз. Программы работают на процессоре сервера, а окно показывается здесь.') : null,
+        ...src.filter((x) => x.cat === c).map(item)].filter(Boolean)));
     }
     S.paint = paint;
     async function details(pkg) {
@@ -429,7 +565,7 @@
         x.protected ? h('p.muted.small', icon('shield'), ' Нужен серверу — удалить отсюда нельзя.') : null],
       actions: [{ label: 'Закрыть', kind: 'ghost' },
         x.installed ? (x.protected ? null : { label: 'Удалить', kind: 'danger', icon: 'trash', onClick: (c) => { c(); doApt('remove', [x.pkg]); } }) : { label: 'Установить', kind: 'primary', icon: 'download', onClick: (c) => { c(); doApt('install', [x.pkg]); } },
-        x.installed && x.run ? { label: 'Открыть', icon: 'play', onClick: (c) => { c(); openWin('term', { run: x.run, title: x.pkg }); } } : null].filter(Boolean) });
+        x.installed && x.run ? { label: 'Открыть', icon: 'play', onClick: (c) => { c(); openWin(x.gui ? 'gui' : 'term', { run: x.run, title: x.pkg }); } } : null].filter(Boolean) });
     }
     S.refresh();
     if (D.job && D.job.busy) paintJob();
@@ -585,9 +721,9 @@
     document.body.append(D.el);
     // окна как были
     for (const s of Array.isArray(st.wins) ? st.wins.slice(0, 30) : []) {
-      if (!s || typeof s.app !== 'string' || !(s.app === 'term' || s.app === 'store' || s.app === 'look' || (s.app.startsWith('m:') && W.mod(s.app.slice(2))))) continue;
+      if (!s || typeof s.app !== 'string' || !(s.app === 'term' || s.app === 'gui' || s.app === 'store' || s.app === 'look' || (s.app.startsWith('m:') && W.mod(s.app.slice(2))))) continue;
       const p = s.params && typeof s.params === 'object' ? s.params : {};
-      const params = {}; for (const k of ['sid', 'host', 'run', 'title']) if (typeof p[k] === 'string') params[k] = p[k].slice(0, 500);
+      const params = {}; for (const k of ['sid', 'gid', 'host', 'run', 'title']) if (typeof p[k] === 'string') params[k] = p[k].slice(0, 500);
       const pick = { id: String(s.id || uid()), hash: typeof s.hash === 'string' && s.hash.startsWith('#/') && !s.hash.startsWith('#/desktop') ? s.hash : null, title: String(s.title || '').slice(0, 200) || appMeta(s.app, params).title,
         ws: [1, 2, 3, 4].includes(s.ws) ? s.ws : 1, min: !!s.min, max: !!s.max, snap: s.snap === 'l' || s.snap === 'r' ? s.snap : null, z: +s.z || 0 };
       for (const k of ['x', 'y', 'w', 'h']) if (Number.isFinite(s[k])) pick[k] = s[k];

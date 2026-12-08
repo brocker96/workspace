@@ -27,7 +27,7 @@ import { registerAi } from './routes/ai.js';
 import { registerGate } from './routes/gate.js';
 import { registerFinance } from './routes/finance.js';
 import { registerNotify } from './routes/notify.js';
-import { registerDesktop } from './routes/desktop.js';
+import { registerDesktop, desktopUpgrade, serveNovnc } from './routes/desktop.js';
 import { startBadges } from './lib/badges.js';
 import { startFinance } from './lib/finance.js';
 import { gate, upgradeOk, startGate } from './lib/gate.js';
@@ -93,6 +93,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, out == null ? { ok: true } : out, cookies.length ? { 'set-cookie': cookies } : {});
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Метод не поддерживается' });
+    if (serveNovnc(req, res, p, serveStatic)) return;
     if (serveStatic(req, res, p)) return;
     // SPA: всё остальное — главная страница
     serveStatic(req, res, '/index.html') || json(res, 404, { error: 'Не найдено' });
@@ -107,7 +108,7 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
   if (!upgradeOk(req)) return socket.destroy();
-  try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else if (req.url.startsWith('/api/servers/')) serversUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
+  try { if (req.url.startsWith('/api/code/')) codeUpgrade(req, socket, head); else if (req.url.startsWith('/api/desktop/')) desktopUpgrade(req, socket, head); else if (req.url.startsWith('/api/servers/')) serversUpgrade(req, socket, head); else handleUpgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
 });
 
 server.listen(config.port, config.host, () => {

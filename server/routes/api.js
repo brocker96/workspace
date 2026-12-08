@@ -7,6 +7,7 @@ import { guestMail, permsJson, accessOf } from '../lib/access.js';
 import { snapshot } from '../lib/system.js';
 import { disconnectAll } from '../lib/sftp.js';
 import { killAll as killTerminals } from '../lib/term.js';
+import { killAll as killGui } from '../lib/gui.js';
 import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegram.js';
 
 const ISSUER = 'Workspace';
@@ -121,7 +122,7 @@ export function registerApi(r) {
 
   r.post('/api/logout', (ctx) => {
     A.dropSession(ctx.user.id);
-    if (ctx.user.role !== 'guest') { disconnectAll(); killTerminals(); } // SFTP и терминалы владельца живут, только пока он внутри
+    if (ctx.user.role !== 'guest') { disconnectAll(); killTerminals(); killGui(); } // SFTP и терминалы владельца живут, только пока он внутри
     ctx.setCookie(A.sessionCookie('', 0));
     return { ok: true };
   });

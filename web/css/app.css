@@ -3162,3 +3162,18 @@ body.desk-on #app, body.desk-on > .backdrop { visibility: hidden; }
   .db-clock span { display: none; }
   .lock-clock b { font-size: 64px; }
 }
+
+/* ---------- графическая программа в окне ---------- */
+.dw-body:has(> .gv) { overflow: hidden; background: #0a0a0b; }
+.gv { position: absolute; inset: 0; }
+.gv-screen { position: absolute; inset: 0; overflow: hidden; }
+.gv-screen > div { background: #0a0a0b !important; }
+.gv-st { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 18px; background: rgba(10, 10, 11, .88); }
+.gv-st[hidden] { display: none; }
+.gv-card { max-width: 420px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--text-2); font-size: 13.5px; }
+.gv-card > svg { width: 28px; height: 28px; opacity: .7; }
+.gv-st.bad .gv-card > svg { color: #f87171; opacity: 1; }
+.gv-card p { margin: 0; line-height: 1.5; }
+.gv-card .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.gv-out { margin: 0; max-width: 100%; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 3px; background: #000; text-align: left; font: 12px/1.45 var(--mono); color: #d0d0d0; white-space: pre-wrap; word-break: break-word; }
+.ds-gnote { margin: 0 8px 6px; font-size: 12.5px; color: var(--muted); }

@@ -52,6 +52,17 @@ export const FEATURED = [
   { pkg: 'calcurse', name: 'calcurse', run: 'calcurse', cat: 'Офис', d: 'Календарь и список дел в терминале' },
   { pkg: 'sc-im', name: 'sc-im', run: 'sc-im', cat: 'Офис', d: 'Таблицы в терминале (как Excel, только с клавиатуры)' },
   { pkg: 'cmatrix', name: 'cmatrix', run: 'cmatrix', cat: 'Развлечения', d: 'Тот самый «дождь» из «Матрицы»' },
+  // графика: программы с окнами рисуются на сервере (Xvnc) и показываются в окне рабочего стола
+  { pkg: 'tigervnc-standalone-server', pkgs: ['tigervnc-standalone-server', 'matchbox-window-manager', 'fonts-dejavu-core'], name: 'Графика: основа', cat: 'Графика', base: true, d: 'Нужна для программ с окнами: экран в памяти сервера (Xvnc) и оконный менеджер. Ставится один раз' },
+  { pkg: 'mousepad', name: 'Mousepad', run: 'mousepad', gui: true, cat: 'Графика', d: 'Простой текстовый редактор с окнами и вкладками' },
+  { pkg: 'galculator', name: 'Калькулятор', run: 'galculator', gui: true, cat: 'Графика', d: 'Обычный и инженерный калькулятор' },
+  { pkg: 'thunar', name: 'Thunar', run: 'thunar', gui: true, cat: 'Графика', d: 'Файловый менеджер с окнами: мышкой, перетаскиванием' },
+  { pkg: 'ristretto', name: 'Ristretto', run: 'ristretto', gui: true, cat: 'Графика', d: 'Просмотр картинок' },
+  { pkg: 'gimp', name: 'GIMP', run: 'gimp', gui: true, cat: 'Графика', d: 'Редактор фотографий и рисунков (тяжёлый — нужен 1 ГБ свободной памяти)' },
+  { pkg: 'inkscape', name: 'Inkscape', run: 'inkscape', gui: true, cat: 'Графика', d: 'Векторная графика: логотипы, схемы, SVG' },
+  { pkg: 'libreoffice-writer', name: 'LibreOffice Writer', run: 'libreoffice --writer', gui: true, cat: 'Графика', d: 'Документы Word: открыть, поправить, сохранить' },
+  { pkg: 'libreoffice-calc', name: 'LibreOffice Calc', run: 'libreoffice --calc', gui: true, cat: 'Графика', d: 'Таблицы Excel' },
+  { pkg: 'x11-apps', name: 'xclock и xeyes', run: 'xclock', gui: true, cat: 'Графика', d: 'Крошечные программы, чтобы проверить, что графика работает' },
 ];
 const runOf = new Map(FEATURED.map((f) => [f.pkg, f]));
 
@@ -96,7 +107,7 @@ export async function show(pkg) {
   const inst = await installed([pkg]);
   const desc = (f['Description-ru'] || f['Description-en'] || f.Description || '').split('\n');
   return { pkg, version: f.Version || '', section: f.Section || '', size: +(f['Installed-Size'] || 0) * 1024, homepage: f.Homepage || '', summary: desc[0] || '', description: desc.slice(1).join('\n').trim(),
-    depends: (f.Depends || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean).slice(0, 40), installed: inst.get(pkg) || null, protected: PROTECTED.test(pkg), run: runOf.has(pkg) ? runOf.get(pkg).run : null };
+    depends: (f.Depends || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean).slice(0, 40), installed: inst.get(pkg) || null, protected: PROTECTED.test(pkg), run: runOf.has(pkg) ? runOf.get(pkg).run || null : null, gui: !!(runOf.get(pkg) || {}).gui };
 }
 export async function featured() {
   const inst = await installed(FEATURED.map((f) => f.pkg));

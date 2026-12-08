@@ -82,7 +82,8 @@ try {
   ok(r.version === '3.3.0-4' && r.size === 434 * 1024 && r.summary === 'interactive processes viewer' && /ncursed/.test(r.description) && r.depends.join() === 'libc6,libncursesw6' && r.run === 'htop', 'сведения: версия, размер, описание, зависимости, команда запуска');
   ok((await own.api('GET', 'desktop/apt/show?pkg=nope'))._status === 404 && (await own.api('GET', 'desktop/apt/show?pkg=..%2Fx'))._status === 400, 'нет пакета — 404, кривое имя — 400');
   r = await own.api('GET', 'desktop/apt/featured');
-  ok(r.items.length > 20 && r.items.every((x) => x.pkg && x.run && x.cat && x.d), 'витрина: проверенные программы с описанием и командой');
+  ok(r.items.length > 20 && r.items.every((x) => x.pkg && (x.run || x.base) && x.cat && x.d), 'витрина: проверенные программы с описанием и командой');
+  ok(r.items.filter((x) => x.base).length === 1 && r.items.find((x) => x.base).pkgs.includes('matchbox-window-manager') && r.items.filter((x) => x.gui).length >= 5, 'витрина: «Графика» — основа (Xvnc + оконный менеджер) и программы с окнами');
 
   /* ---------- ярлыки ---------- */
   r = await own.api('GET', 'desktop/apps');
