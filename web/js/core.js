@@ -109,7 +109,7 @@
     s.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (I[name] || I.info) + '</svg>';
     return s;
   }
-  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7 8 17.5l4-8.2 4 8.2L19.5 7"/></svg>';
+  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M4.5 7 8 17.5l4-8.2 4 8.2L19.5 7"/></svg>';
   function logo(big, text = 'Workspace') {
     const mark = h('span.logo-mark');
     mark.innerHTML = LOGO;
@@ -232,7 +232,7 @@
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
   /* ---------- график-«искра» ---------- */
-  function sparkline(values, { max = 1, height = 46, color = '#3b82f6', id } = {}) {
+  function sparkline(values, { max = 1, height = 46, color = '#ececec', id } = {}) {
     const svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('class', 'spark');
     svg.setAttribute('viewBox', '0 0 100 ' + height);

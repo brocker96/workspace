@@ -75,7 +75,7 @@ try {
   await shot('a1-settings');
   await claude.getByRole('button', { name: 'Сохранить' }).click();
   await claude.locator('.ai-m').first().waitFor();
-  ok(/работает/.test(await claude.locator('.badge').innerText()) && await claude.locator('.ai-m').count() === 3, 'ключ сохранён, «Проверить» загрузил 3 модели');
+  ok(/работает/.test(await claude.locator('.badge').textContent()) && await claude.locator('.ai-m').count() === 3, 'ключ сохранён, «Проверить» загрузил 3 модели');
   await claude.locator('.ai-m', { hasText: 'claude-sonnet-5-5' }).click();
   await page.waitForFunction(() => document.querySelector('.ai-m.on'));
   ok(await page.locator('.ai-def select').inputValue() === 'anthropic' && await page.locator('.ai-def input').inputValue() === 'claude-opus-5-5', 'модель по умолчанию — Claude Opus 5.5');

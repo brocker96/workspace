@@ -759,7 +759,7 @@
       ctx.lineWidth = 1;
       for (const [a, b] of links) {
         const [x1, y1] = toScreen(a), [x2, y2] = toScreen(b);
-        ctx.strokeStyle = near && (a === focus || b === focus) ? 'rgba(147,197,253,.85)' : 'rgba(140,170,255,' + (near ? 0.07 : 0.22) + ')';
+        ctx.strokeStyle = near && (a === focus || b === focus) ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,' + (near ? 0.07 : 0.22) + ')';
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       }
       ctx.font = '12px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
@@ -768,7 +768,7 @@
         ctx.globalAlpha = near && !near.has(p) ? 0.25 : 1;
         ctx.fillStyle = color(p);
         ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-        if (p.id === current) { ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 3; ctx.stroke(); ctx.lineWidth = 1; }
+        if (p.id === current) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke(); ctx.lineWidth = 1; }
         if (view.k > 0.7 || p === hover || p.id === current || (near && near.has(p)) || p.links > 4) {
           ctx.fillStyle = p === hover ? '#fff' : 'rgba(226,232,240,.85)';
           ctx.fillText(p.title.length > 28 ? p.title.slice(0, 27) + '…' : p.title, x, y + r + 13);

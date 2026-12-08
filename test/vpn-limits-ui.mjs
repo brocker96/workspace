@@ -83,7 +83,7 @@ try {
   const sh = page.locator('.sheet');
   await sh.locator('label.field', { hasText: 'Лимит трафика' }).locator('input').fill('100');
   await sh.locator('button', { hasText: '+30 дней' }).click();
-  ok(/Работает до/.test(await sh.innerText()), 'шторка: «+30 дней» показывает дату');
+  ok(/Работает до/.test(await sh.textContent()), 'шторка: «+30 дней» показывает дату');
   await shot('l2-limit');
   await sh.getByRole('button', { name: 'Сохранить' }).click();
   await page.locator('.vpn-li', { hasText: 'Ноутбук' }).locator('.vpn-limit').waitFor();

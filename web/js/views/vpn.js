@@ -26,7 +26,7 @@
   /** график трафика: ↓ и ↑ по часам или дням */
   const trafficChart = (s, height = 150) => W.chart({ times: s.times, height, yFmt: (v) => W.bytes(v),
     tFmt: s.range === '30d' ? (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : undefined,
-    lines: [{ values: s.down, color: '#3b82f6', label: '↓ скачано' }, { values: s.up, color: '#34d399', label: '↑ отдано', fill: false, width: 1.4 }] });
+    lines: [{ values: s.down, color: '#ececec', label: '↓ скачано' }, { values: s.up, color: '#34d399', label: '↑ отдано', fill: false, width: 1.4 }] });
   const rangeSeg = (cur, onPick) => { const seg = h('div.seg.vpn-range', RANGES.map(([r, t]) => h('button' + (r === cur ? '.on' : ''), { type: 'button', dataset: { r }, onclick: () => { seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === r)); onPick(r); } }, t))); return seg; };
   /** подбор маскировки: проверка сайтов с сервера (node — с узла); клик по строке — вписать в поле */
   function sniPicker(input, node = 0) {

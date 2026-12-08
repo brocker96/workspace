@@ -8,6 +8,15 @@
   W.user = null;
   W.isGuest = () => !!(W.user && W.user.role === 'guest');
   const root = document.getElementById('app');
+
+  /* подсветка карточек за курсором */
+  document.addEventListener('pointermove', (e) => {
+    const t = e.target.closest && e.target.closest('.tile');
+    if (!t || e.pointerType === 'touch') return;
+    const r = t.getBoundingClientRect();
+    t.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+    t.style.setProperty('--my', (e.clientY - r.top) + 'px');
+  }, { passive: true });
   let current = null;   // { destroy }
   let shell = null;     // { main, title, nav, tabs }
 
