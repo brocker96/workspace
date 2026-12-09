@@ -204,6 +204,10 @@ install -d -m 0750 -o wsrun -g wsrun "$RUN_HOME"
 # песочница для серверов, к которым есть доступ у гостей: их код (плагины, npm-скрипты) пишет гость,
 # и такой процесс видит только папку своего сервера (bubblewrap), а не все файлы и раннер
 apt-get install -y -qq bubblewrap >/dev/null
+# noVNC — рисует графические программы рабочего стола в окне браузера (сами программы и Xvnc ставятся из «Магазина»)
+apt-get install -y -qq --no-install-recommends novnc >/dev/null 2>&1 || echo "  ${c_dim}novnc не поставился — графические программы на рабочем столе не откроются${c_0}"
+# от этого пользователя работают программы с окнами (браузеры, Discord, Steam, IDE не должны работать от root)
+id wsdesk >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --comment "Workspace desktop" wsdesk
 bwrap_ok() { setpriv --reuid="$(id -u wsrun)" --regid="$(id -g wsrun)" --clear-groups bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --unshare-pid true >/dev/null 2>&1; }
 # Ubuntu 24.04+ пускает в user namespaces только программы с профилем AppArmor — даём такой профиль bwrap
 if ! bwrap_ok && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && command -v apparmor_parser >/dev/null; then
@@ -249,6 +253,16 @@ systemctl daemon-reload
 systemctl enable --quiet --now workspace-ports.path
 systemctl start workspace-ports.service || true
 ok "порты серверов: ufw открывает и закрывает их сам (только правила с пометкой workspace-srv)"
+
+# «Магазин» рабочего стола: root-служба ставит и удаляет программы через apt по заявке (apt-request.json);
+# имена пакетов и запрет на удаление системных она проверяет сама, заявку пишет только владелец с 2FA
+for u in workspace-apt.service workspace-apt.path; do
+  sed -e "s#/var/lib/workspace/#$DATA_DIR/#g" -e "s#/opt/workspace/#$APP_DIR/#g" "$APP_DIR/deploy/$u" > "/etc/systemd/system/$u"
+  chmod 0644 "/etc/systemd/system/$u"
+done
+systemctl daemon-reload
+systemctl enable --quiet --now workspace-apt.path
+ok "магазин программ рабочего стола (apt через root-службу workspace-apt)"
 
 # пропуск в панель (шлюз): root-служба поднимает WireGuard wsgate по списку пропусков из Workspace (wg.json);
 # пока пропусков нет и шлюз выключен, интерфейс не поднимается и порт закрыт

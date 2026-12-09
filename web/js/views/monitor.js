@@ -22,7 +22,7 @@
   let badgeTimer = null;
   /** счётчик упавших проверок в меню */
   W.refreshMonitorBadge = function () {
-    if (!W.user || W.isGuest()) return;
+    if (!W.user || !W.can('monitor', 'view')) return;
     api.get('monitor/status').then((s) => {
       const n = s.checks.down + s.alerts.crit;
       document.querySelectorAll('.nav-item[data-id="monitor"]').forEach((a) => {

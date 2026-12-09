@@ -122,7 +122,7 @@ export function gate(req, res, p) {
     const ip = norm(gateIp(req)), until = Date.now() + UNLOCK_MIN * 60e3;
     const u = unlocked(); u[ip] = until; setSetting('gate.unlocked', u);
     logEvent('gate-unlock', { ip, ua: req.headers['user-agent'] || '' });
-    notify('🔓 <b>Панель открыта</b> для IP <code>' + ip + '</code> на ' + UNLOCK_MIN + ' минут (по ссылке из /unlock).').catch(() => {});
+    notify('🔓 <b>Панель открыта</b> для IP <code>' + ip + '</code> на ' + UNLOCK_MIN + ' минут (по ссылке из /unlock).', { mod: 'security', level: 'warn', url: '#/settings/gate' }).catch(() => {});
     redirect(res, '/');
     return true;
   }
@@ -313,7 +313,7 @@ export function update(body, req, meta = {}) {
     }
     s.enabled = !!body.enabled;
     logEvent(s.enabled ? 'gate-on' : 'gate-off', meta);
-    notify(s.enabled ? '🛡 <b>Шлюз включён</b>: панель видна только через пропуск. Если что — /unlock.' : '⚠️ <b>Шлюз выключен</b>: панель снова открыта всему интернету (вход — по паролю и 2FA).').catch(() => {});
+    notify(s.enabled ? '🛡 <b>Шлюз включён</b>: панель видна только через пропуск. Если что — /unlock.' : '⚠️ <b>Шлюз выключен</b>: панель снова открыта всему интернету (вход — по паролю и 2FA).', { mod: 'security', level: 'warn', url: '#/settings/gate' }).catch(() => {});
   }
   setSetting('gate', s);
   apply();

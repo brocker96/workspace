@@ -5,7 +5,7 @@ import { db, logEvent } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
-import { accessJson, setAccess, isGuest } from '../lib/access.js';
+import { accessJson, setAccess, isGuest, permsJson, setPerms, MODULES } from '../lib/access.js';
 import { startSession } from './api.js';
 import * as V from '../lib/vpn.js';
 import * as G from '../lib/gate.js';
@@ -21,7 +21,7 @@ function view(u) {
   return {
     id: u.id, username: u.username, note: u.note, created: u.created, disabled: !!u.disabled,
     state: u.disabled ? 'disabled' : u.pass ? 'active' : u.invite && u.invite_exp > Date.now() ? 'invited' : 'expired',
-    inviteExp: u.pass ? null : u.invite_exp, seen: sess.seen || null, sessions: sess.n, access: accessJson(u.id),
+    inviteExp: u.pass ? null : u.invite_exp, seen: sess.seen || null, sessions: sess.n, access: accessJson(u.id), perms: permsJson(u.id),
     gate: !!u.gate_invite, passes: db.prepare('SELECT COUNT(*) n FROM gate_peers WHERE user_id = ?').get(u.id).n,
     vpn: { max: u.vpn_max || 0, limit: u.vpn_limit || 0, devices: db.prepare('SELECT COUNT(*) n FROM vpn_devices WHERE user_id = ?').get(u.id).n },
   };
@@ -50,7 +50,7 @@ const byInvite = (token) => {
 
 export function registerGuests(r) {
   /* ---------- владелец ---------- */
-  r.get('/api/guests', (ctx) => { ownerOnly(ctx); return { guests: db.prepare("SELECT * FROM users WHERE role = 'guest' ORDER BY id").all().map(view) }; });
+  r.get('/api/guests', (ctx) => { ownerOnly(ctx); return { guests: db.prepare("SELECT * FROM users WHERE role = 'guest' ORDER BY id").all().map(view), modules: MODULES }; });
   r.post('/api/guests', (ctx) => {
     ownerOnly(ctx);
     const name = String(ctx.body.username || '').trim();
@@ -59,6 +59,7 @@ export function registerGuests(r) {
     const id = Number(db.prepare("INSERT INTO users (username, pass, role, note, created) VALUES (?, '', 'guest', ?, ?)")
       .run(name, String(ctx.body.note || '').trim().slice(0, 100), Date.now()).lastInsertRowid);
     if (ctx.body.access) setAccess(id, ctx.body.access);
+    if (ctx.body.perms) setPerms(id, ctx.body.perms);
     if (ctx.body.vpn) setVpn({ id }, ctx.body.vpn);
     if (ctx.body.gate) db.prepare('UPDATE users SET gate_invite = 1 WHERE id = ?').run(id);
     const inv = newInvite(ctx, id);
@@ -75,6 +76,7 @@ export function registerGuests(r) {
       logEvent(ctx.body.disabled ? 'guest-disable' : 'guest-enable', { ip: ctx.ip, ua: ctx.ua, detail: u.username });
     }
     if (ctx.body.access !== undefined) { setAccess(u.id, ctx.body.access); logEvent('guest-access', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.access).slice(0, 200) }); }
+    if (ctx.body.perms !== undefined) { const p = setPerms(u.id, ctx.body.perms); logEvent('guest-perms', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(p).slice(0, 300) }); }
     if (ctx.body.gate !== undefined) db.prepare('UPDATE users SET gate_invite = ? WHERE id = ?').run(ctx.body.gate ? 1 : 0, u.id);
     if (ctx.body.vpn !== undefined) { setVpn(u, ctx.body.vpn); logEvent('guest-vpn', { ip: ctx.ip, ua: ctx.ua, detail: u.username + ': ' + JSON.stringify(ctx.body.vpn) }); }
     // выключили гостя или забрали VPN — его ключи уходят из Xray сразу, вернули — возвращаются

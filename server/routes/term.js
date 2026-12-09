@@ -8,12 +8,16 @@ import { parseCookies, clientIp, fail, HttpError } from '../lib/http.js';
 import { sessionFromToken, cookieName } from '../lib/auth.js';
 import { getSetting, setSetting, logEvent } from '../lib/db.js';
 import { config } from '../lib/config.js';
+import { has } from '../lib/access.js';
+
+/** гость видит только свои сессии терминала */
+const uidOf = (u) => (u && u.role === 'guest' ? u.user_id ?? u.id : null);
 
 const SNIP_MAX = 60;
 
 export function registerTerm(r) {
-  r.get('/api/term/sessions', () => ({ sessions: T.list(), detachMinutes: T.DETACH_MINUTES }));
-  r.del('/api/term/sessions/:id', (ctx) => ({ ok: T.kill(ctx.params.id) }));
+  r.get('/api/term/sessions', (ctx) => ({ sessions: T.list(uidOf(ctx.user)), detachMinutes: T.DETACH_MINUTES }));
+  r.del('/api/term/sessions/:id', (ctx) => ({ ok: T.kill(ctx.params.id, uidOf(ctx.user)) }));
   r.get('/api/term/snippets', () => ({ snippets: getSetting('term:snippets', []) }));
   r.put('/api/term/snippets', (ctx) => {
     const list = ctx.body.snippets;
@@ -39,18 +43,21 @@ export function guardUpgrade(req, socket, head, allowGuest) {
   const user = sessionFromToken(parseCookies(req)[cookieName()]);
   if (!user) { rejectUpgrade(socket, 401, 'Unauthorized'); return null; }
   if (user.role === 'guest' && !(allowGuest && allowGuest(user))) { rejectUpgrade(socket, 403, 'Forbidden'); return null; }
-  return acceptUpgrade(req, socket, head);
+  const ws = acceptUpgrade(req, socket, head);
+  if (ws) ws.user = user;
+  return ws;
 }
 
 export function handleUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/api/term/ws') return rejectUpgrade(socket, 404, 'Not Found');
-  const ws = guardUpgrade(req, socket, head);
+  const ws = guardUpgrade(req, socket, head, (u) => has(u, 'terminal', 'use'));
   if (!ws) return;
+  const uid = uidOf(ws.user);
   const ip = clientIp(req), ua = req.headers['user-agent'] || '';
   const id = url.searchParams.get('id');
   if (id) {
-    if (!T.attach(id, ws)) { ws.json({ t: 'error', code: 'gone', msg: 'Сессия уже закрыта' }); ws.close(4004, 'gone'); }
+    if (!T.attach(id, ws, uid)) { ws.json({ t: 'error', code: 'gone', msg: 'Сессия уже закрыта' }); ws.close(4004, 'gone'); }
     return;
   }
   const timer = setTimeout(() => ws.close(4000, 'no open'), 30000);
@@ -60,8 +67,8 @@ export function handleUpgrade(req, socket, head) {
     if (!binary) { try { m = JSON.parse(data); } catch { /* */ } }
     if (!m || m.t !== 'open') { ws.close(4000, 'bad open'); return; }
     try {
-      const s = await T.open(String(m.host || ''), { password: m.password, privateKey: m.privateKey, passphrase: m.passphrase }, m.trust, m.cols, m.rows);
-      logEvent('term-open', { ip, ua, detail: s.host.user + '@' + s.host.host + ':' + s.host.port });
+      const s = await T.open(String(m.host || ''), { password: m.password, privateKey: m.privateKey, passphrase: m.passphrase }, m.trust, m.cols, m.rows, uid);
+      logEvent('term-open', { ip, ua, detail: s.host.user + '@' + s.host.host + ':' + s.host.port + (uid != null ? ' — гость ' + ws.user.username : '') });
       if (!ws.open) { T.kill(s.id); return; }
       T.attach(s.id, ws);
     } catch (e) {

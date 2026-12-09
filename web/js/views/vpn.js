@@ -51,7 +51,7 @@
   const seenText = (d) => (d.online ? 'в сети' : d.seen ? 'был ' + W.ago(d.seen) : d.fetched ? 'ключ получен ' + W.ago(d.fetched) : 'ещё не подключался');
 
   W.modViews.vpn = function () {
-    const guest = W.isGuest();
+    const guest = W.limited('vpn', 'admin');
     const page = h('div.page.vpn-page');
     const top = h('div');
     const statsBox = h('div.glass.card.vpn-stats');

@@ -71,7 +71,7 @@ export function registerVault(r) {
     m.created = old.created; m.changed = Date.now();
     setSetting('vault', m);
     logEvent('vault-rekey', { ip: ctx.ip, ua: ctx.ua });
-    notify('🔑 <b>Мастер-пароль хранилища изменён</b>').catch(() => {});
+    notify('🔑 <b>Мастер-пароль хранилища изменён</b>', { mod: 'security', level: 'warn', url: '#/m/vault' }).catch(() => {});
     return { meta: publicMeta(m) };
   });
 
@@ -94,7 +94,7 @@ export function registerVault(r) {
     db.prepare("DELETE FROM settings WHERE k = 'vault'").run();
     db.exec('COMMIT');
     logEvent('vault-reset', { ip: ctx.ip, ua: ctx.ua, detail: n + ' записей' });
-    notify('🗑 <b>Хранилище паролей сброшено</b>\nУдалено записей: ' + n + '\n<code>' + tg.esc(ctx.ip) + '</code>').catch(() => {});
+    notify('🗑 <b>Хранилище паролей сброшено</b>\nУдалено записей: ' + n + '\n<code>' + tg.esc(ctx.ip) + '</code>', { mod: 'security', level: 'crit', url: '#/m/vault' }).catch(() => {});
     return { ok: true };
   });
 
@@ -158,9 +158,9 @@ export function registerVault(r) {
       const now = Date.now();
       unlockFails.push(now);
       while (unlockFails.length && unlockFails[0] < now - 15 * 60e3) unlockFails.shift();
-      if (unlockFails.length === 5) notify('⚠️ <b>5 неудачных попыток открыть хранилище паролей</b> за 15 минут\n<code>' + tg.esc(ctx.ip) + '</code>').catch(() => {});
+      if (unlockFails.length === 5) notify('⚠️ <b>5 неудачных попыток открыть хранилище паролей</b> за 15 минут\n<code>' + tg.esc(ctx.ip) + '</code>', { mod: 'security', level: 'crit', url: '#/m/vault' }).catch(() => {});
     }
-    if (kind === 'export-plain') notify('📤 <b>Пароли выгружены в открытом виде (CSV)</b>\n<code>' + tg.esc(ctx.ip) + '</code>').catch(() => {});
+    if (kind === 'export-plain') notify('📤 <b>Пароли выгружены в открытом виде (CSV)</b>\n<code>' + tg.esc(ctx.ip) + '</code>', { mod: 'security', level: 'warn', url: '#/m/vault' }).catch(() => {});
     return { ok: true };
   });
 

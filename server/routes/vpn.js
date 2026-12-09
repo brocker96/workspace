@@ -2,12 +2,15 @@
 import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
-import { isGuest } from '../lib/access.js';
+import { scoped } from '../lib/access.js';
+
+/** гость без права «VPN — управление» видит только свои устройства */
+const isGuest = (u) => scoped(u, 'vpn', 'admin');
 import * as V from '../lib/vpn.js';
 import * as N from '../lib/vpn-nodes.js';
 import { devicePage, osFromUa } from '../lib/vpn-page.js';
 
-const ownerOnly = (ctx) => { if (isGuest(ctx.user)) fail(403, 'Только для владельца', 'forbidden'); };
+const ownerOnly = (ctx) => { if (isGuest(ctx.user)) fail(403, 'Нет прав: управление VPN', 'forbidden'); };
 const reqHost = (req) => String(req.headers.host || '').replace(/[^\w.:[\]-]/g, '');
 const base = (req) => (config.domain ? 'https://' + config.domain : (req.headers['x-forwarded-proto'] === 'https' ? 'https://' : 'http://') + (reqHost(req) || 'localhost'));
 const meta = (ctx) => ({ ip: ctx.ip, ua: ctx.ua });

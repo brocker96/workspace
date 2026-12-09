@@ -424,7 +424,7 @@ export function setDigest(b = {}) {
 let ticking = false;
 /** раз в 20 секунд: пришло время — напоминаем; утром — список на день */
 export async function tick(now = Date.now()) {
-  if (ticking || !telegramReady()) return;
+  if (ticking) return; // напоминания идут и в уведомления Workspace, и в Telegram (если подключён)
   ticking = true;
   try {
     const due = db.prepare("SELECT * FROM tasks WHERE status != 'done' AND notify = 1 AND remind IS NOT NULL AND remind <= ? AND reminded = 0 ORDER BY remind LIMIT 20").all(now);
@@ -434,7 +434,7 @@ export async function tick(now = Date.now()) {
       if (now - t.remind > 864e5) continue;
       const v = view(t), p = v.project && projectRow(v.project);
       const checks = v.checklist.length ? '\n☑️ ' + v.checklist.filter((x) => x.done).length + ' из ' + v.checklist.length : '';
-      await notify('⏰ <b>' + esc(t.title) + '</b>' + (t.at ? ' · ' + t.at : '') + (p ? '\n📁 ' + esc(p.name) : '') + checks, { buttons: reminderButtons(t.id), silent: inQuiet() });
+      await notify('⏰ <b>' + esc(t.title) + '</b>' + (t.at ? ' · ' + t.at : '') + (p ? '\n📁 ' + esc(p.name) : '') + checks, { buttons: reminderButtons(t.id), silent: inQuiet(), mod: 'tasks', level: 'warn', url: '#/m/tasks' });
     }
     const d = digestSettings(), p = parts(now);
     if (d.on && p.hm >= d.at && getSetting('tasks.lastDigest', '') !== p.day) {
@@ -443,7 +443,7 @@ export async function tick(now = Date.now()) {
       if (h1 * 60 + m1 - (h2 * 60 + m2) > 120) setSetting('tasks.lastDigest', p.day);
       else {
         const t = todayText();
-        if (t.list.length) { setSetting('tasks.lastDigest', p.day); await notify(t.text, { buttons: todayButtons(t.list), silent: inQuiet() }); }
+        if (t.list.length) { setSetting('tasks.lastDigest', p.day); await notify(t.text, { buttons: todayButtons(t.list), silent: inQuiet(), mod: 'tasks', url: '#/m/tasks' }); }
       }
     }
   } catch (e) { console.error('задачи:', e.message); }

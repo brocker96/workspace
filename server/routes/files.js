@@ -153,7 +153,7 @@ export function registerFiles(r) {
     } catch (e) {
       if (e.code === 'hostkey-changed') {
         logEvent('sftp-hostkey-changed', { ip: ctx.ip, ua: ctx.ua, detail: h.host + ' ' + e.data.fingerprint });
-        notify('⚠️ <b>Ключ SFTP-сервера изменился</b>\n' + tg.esc(h.user + '@' + h.host) + '\nПодключение отклонено. Если сервер не переустанавливали — это может быть подмена.').catch(() => {});
+        notify('⚠️ <b>Ключ SFTP-сервера изменился</b>\n' + tg.esc(h.user + '@' + h.host) + '\nПодключение отклонено. Если сервер не переустанавливали — это может быть подмена.', { mod: 'files', level: 'warn', url: '#/m/files' }).catch(() => {});
       }
       throw e;
     }
@@ -178,7 +178,7 @@ export async function serveShare(req, res, token, ip) {
     const last = hitNotified.get(token) || 0;
     if (Date.now() - last > 10 * 60e3) {
       hitNotified.set(token, Date.now());
-      notify('📥 <b>Скачали по ссылке</b>\n' + tg.esc(name) + '\n<code>' + tg.esc(ip) + '</code>').catch(() => {});
+      notify('📥 <b>Скачали по ссылке</b>\n' + tg.esc(name) + '\n<code>' + tg.esc(ip) + '</code>', { mod: 'files', url: '#/m/files' }).catch(() => {});
     }
   }
   if (st.isDirectory()) return F.zip(res, [s.path], name + '.zip');

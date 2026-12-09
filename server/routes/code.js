@@ -12,6 +12,10 @@ import * as R from '../lib/runner.js';
 import * as L from '../lib/lsp.js';
 import * as S from '../lib/scaffold.js';
 import { real, norm } from '../lib/files.js';
+import { has, isGuest } from '../lib/access.js';
+
+/** гостю — только задачи «Кода» (не консоли серверов и не языковой сервер) */
+const codeJob = (user, id) => { if (!isGuest(user)) return; const j = R.get(id); if (!j || !j.meta || j.meta.kind !== 'code') fail(404, 'Нет такой задачи'); };
 
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.nuxt', '.cache', '.idea', '.gradle', 'vendor', 'target', 'dist', 'build', '.terraform', '.mypy_cache', '.pytest_cache', '.tox', 'coverage']);
 const BIN = /\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|mp[34]|m4a|wav|ogg|flac|webm|mov|mkv|avi|zip|gz|tgz|bz2|xz|7z|rar|zst|jar|war|pdf|docx?|xlsx?|pptx?|odt|exe|dll|so|dylib|o|a|class|pyc|wasm|woff2?|ttf|otf|eot|sqlite3?|db|bin|iso|img|dmg|deb|rpm)$/i;
@@ -151,8 +155,8 @@ export function registerCode(r) {
     return res;
   });
   r.get('/api/code/jobs', async (ctx) => ({ jobs: await T.jobs(ctx.query.get('path')) }));
-  r.post('/api/code/jobs/:id/stop', async (ctx) => { await R.kill(ctx.params.id, ctx.body && ctx.body.force ? 'KILL' : 'INT'); return { ok: true }; });
-  r.del('/api/code/jobs/:id', async (ctx) => { const j = R.get(ctx.params.id); if (j && j.running) fail(409, 'Задача ещё идёт'); await R.forget(ctx.params.id); return { ok: true }; });
+  r.post('/api/code/jobs/:id/stop', async (ctx) => { codeJob(ctx.user, ctx.params.id); await R.kill(ctx.params.id, ctx.body && ctx.body.force ? 'KILL' : 'INT'); return { ok: true }; });
+  r.del('/api/code/jobs/:id', async (ctx) => { codeJob(ctx.user, ctx.params.id); const j = R.get(ctx.params.id); if (j && j.running) fail(409, 'Задача ещё идёт'); await R.forget(ctx.params.id); return { ok: true }; });
   r.get('/api/code/artifacts', async (ctx) => { local(ctx); return { artifacts: await T.artifacts(pth(ctx)) }; });
   r.post('/api/code/unzip', async (ctx) => { local(ctx); return T.unzip(ctx.body.zip, ctx.body.dest); });
   r.post('/api/code/scaffold', async (ctx) => {
@@ -168,7 +172,12 @@ export function registerCode(r) {
 export function codeUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/api/code/job' && url.pathname !== '/api/code/lsp') return rejectUpgrade(socket, 404, 'Not Found');
-  const ws = guardUpgrade(req, socket, head);
+  const lsp = url.pathname === '/api/code/lsp', jid = url.searchParams.get('id') || '';
+  const ws = guardUpgrade(req, socket, head, (u) => {
+    if (lsp) return has(u, 'code', 'view');
+    const j = R.get(jid);
+    return has(u, 'code', 'run') && !!j && !!j.meta && j.meta.kind === 'code';
+  });
   if (!ws) return;
   const err = (e) => { ws.json({ t: 'error', code: e.code || null, msg: e.status ? e.message : 'Ошибка на сервере' }); if (!e.status) console.error(e); ws.close(4000, 'error'); };
   if (url.pathname === '/api/code/lsp') {

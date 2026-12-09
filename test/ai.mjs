@@ -123,18 +123,27 @@ try {
   ok(reqs.at(-1).headers['x-api-key'] === 'sk-ant-test-1234' && reqs.at(-1).headers['anthropic-version'] === '2026-10-21', 'к Anthropic — с x-api-key и anthropic-version');
   await api('PUT', 'ai/providers/openai', { key: 'sk-openai-test-9999', base: 'http://127.0.0.1:' + LLM + '/o' });
 
+  /* ---------- SpryzenAI: подмодели и их двигатели ---------- */
+  S = await api('PUT', 'ai/settings', { brand: { engines: { spark: [{ provider: 'anthropic', model: 'claude-opus-5-5' }], flash: [{ provider: 'openai', model: 'gpt-test' }] } } });
+  ok(S.brand.name === 'SpryzenAI' && S.brand.tier === 'spark' && S.brand.tiers.map((t) => t.id + ':' + t.ready).join() === 'flash:true,omen:true,spark:true', 'SpryzenAI: Flash, Omen, Spark готовы, по умолчанию — Spark (Omen без своих двигателей берёт соседние)');
+  ok((await api('PUT', 'ai/settings', { brand: { engines: { flash: [{ provider: 'nope', model: 'x' }] } } }))._status === 400 && (await api('PUT', 'ai/settings', { brand: { tier: 'turbo' } }))._status === 400, 'чужая мощность или несуществующая подмодель — 400');
+
   /* ---------- чат: действие без подтверждения ---------- */
   let chat = await api('POST', 'ai/chats', { module: 'notes' });
+  ok(chat.provider === 'spryzen' && chat.model === 'spark', 'новый чат — SpryzenAI Spark');
   script.push(A.tool('toolu_1', 'notes_create', { title: 'Покупки', body: '- молоко\n- хлеб', folder: 'Дом' }, { think: true }), A.text('Готово! Создал заметку [[Покупки]].'));
   let R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Создай заметку со списком покупок: молоко, хлеб', context: 'Открыта папка «Дом»' });
   ok(R.names.includes('calls') && R.names.includes('result') && R.names.at(-1) === 'done' && /Готово! Создал заметку/.test(R.text), 'поток: текст, вызов, результат, ответ');
   const note = (await api('GET', 'notes?q=молоко')).notes[0];
   ok(note && note.title === 'Покупки' && note.folder === 'Дом', 'агент создал заметку');
   const r1 = reqs.filter((x) => x.url === '/a/v1/messages');
-  ok(r1[0].body.tools.some((t) => t.name === 'notes_create' && t.eager_input_streaming === true) && /Workspace/.test(r1[0].body.system[0].text) && /<context>\nОткрыта папка «Дом»/.test(r1[0].body.messages[0].content) && r1[0].body.fallbacks === 'default' && r1[0].headers['anthropic-beta'] === 'server-side-fallback-2026-07-01', 'запрос к Claude: инструменты, системный промпт, контекст экрана, запасная модель при отказе');
+  ok(r1[0].body.tools.some((t) => t.name === 'notes_create' && t.eager_input_streaming === true) && /Workspace/.test(r1[0].body.system[0].text) && /<context>\nОткрыта папка «Дом»/.test(r1[0].body.messages[0].content[0].text) && /^\[.+\] Создай заметку/.test(r1[0].body.messages[0].content[0].text) && r1[0].body.messages.at(-1).content.at(-1).cache_control?.type === 'ephemeral' && r1[1].body.messages.at(-1).content.at(-1).type === 'tool_result' && r1[1].body.messages.at(-1).content.at(-1).cache_control?.type === 'ephemeral' && r1[0].body.fallbacks === 'default' && r1[0].headers['anthropic-beta'] === 'server-side-fallback-2026-07-01', 'запрос к Claude: инструменты, системный промпт, контекст экрана, время у сообщения, метка кеша на последнем сообщении, запасная модель при отказе');
   const second = r1[1].body.messages;
   ok(second[1].role === 'assistant' && second[1].content[0].type === 'thinking' && second[1].content[0].signature === 'SIG123' && second[2].content[0].type === 'tool_result' && second[2].content[0].tool_use_id === 'toolu_1', 'блок размышлений вернулся как был, результат инструмента — tool_result');
+  const sys0 = r1[0].body.system[0].text;
+  ok(/SpryzenAI/.test(sys0) && /# Подмодель/.test(sys0) && !/claude|anthropic|openai|chatgpt|gemini/i.test(sys0), 'системный промпт — личность SpryzenAI, без следов чужих ИИ');
   chat = await api('GET', 'ai/chats/' + chat.id);
+  ok(!/claude|anthropic|openai|gpt-test/i.test(JSON.stringify(chat)), 'наружу (в чат) имена двигателей не уходят');
   ok(chat.title.startsWith('Создай заметку') && chat.messages.map((m) => m.role).join() === 'user,assistant,tool,assistant' && chat.tokensIn > 0, 'история сохранена, заголовок из первого сообщения, токены посчитаны');
 
   /* ---------- опасное: «Отклонить», потом «Разрешить» ---------- */
@@ -152,26 +161,26 @@ try {
   ok(R.names.includes('result') && /Удалил/.test(R.text) && (await api('GET', 'notes/' + note.id)).deleted, '«Разрешить»: удалено');
   ok((await own.stream('ai/chats/' + chat.id + '/send', { decisions: { x: true } }))._status === 409, 'нечего подтверждать — 409');
 
-  /* ---------- смена модели посреди чата ---------- */
+  /* ---------- смена подмодели посреди чата: Spark → Flash (другой двигатель) ---------- */
   script.push(O.tool('call_9', 'tasks_create', { title: 'Купить молоко завтра в 10:00 !2', quick: true }), O.text('Задача добавлена на завтра.'));
-  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Поставь задачу купить молоко завтра в 10', provider: 'openai', model: 'gpt-test' });
-  ok(/Задача добавлена/.test(R.text), 'переключились на ChatGPT посреди чата');
+  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Поставь задачу купить молоко завтра в 10', model: 'flash' });
+  ok(/Задача добавлена/.test(R.text) && R.get('step').tier === 'flash', 'переключились на Flash посреди чата');
   const oreq = reqs.filter((x) => x.url === '/o/chat/completions');
   const om = oreq[0].body.messages;
   ok(oreq[0].headers.authorization === 'Bearer sk-openai-test-9999' && om[0].role === 'system' && om.some((m) => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].function.name === 'notes_create') && om.some((m) => m.role === 'tool' && m.tool_call_id === 'toolu_1') && om.some((m) => m.role === 'user' && /списком покупок/.test(m.content)),
-    'ChatGPT получил всю историю Claude: сообщения, вызовы, результаты');
+    'Flash (другой двигатель) получил всю историю: сообщения, вызовы, результаты');
   ok(oreq[1].body.messages.some((m) => m.role === 'tool' && m.tool_call_id === 'call_9') && oreq[0].body.tools.some((t) => t.function.name === 'tasks_create'), 'инструменты в формате OpenAI, результат — role: tool');
   const task = (await api('GET', 'tasks')).tasks.find((t) => t.title === 'Купить молоко');
   ok(task && task.at === '10:00' && task.priority === 2, 'задача из быстрого ввода создана агентом');
-  S = await api('PUT', 'ai/settings', { persona: { model: 'claude-sonnet-5-5', text: 'Холодный и краткий, без смайликов.' } });
-  ok(S.personas['claude-sonnet-5-5'] === 'Холодный и краткий, без смайликов.', 'характер модели сохранён');
-  await api('PUT', 'ai/settings', { persona: { model: 'claude-opus-5-5', text: 'Тёплый и дружелюбный, как брат.' } });
-  script.push(A.text('Снова Claude, всё помню.'));
-  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'А теперь ты', provider: 'anthropic', model: 'claude-sonnet-5-5' });
+  ok(/SpryzenAI/.test(oreq[0].body.messages[0].content) && !/claude|anthropic|openai|chatgpt/i.test(oreq[0].body.messages[0].content), 'у Flash та же личность SpryzenAI');
+  S = await api('PUT', 'ai/settings', { brand: { prompt: 'Ты SpryzenAI. Тёплый и дружелюбный, как брат.' } });
+  ok(S.brand.custom && /как брат/.test(S.brand.prompt), 'характер SpryzenAI сохранён');
+  script.push(A.text('Снова Spark, всё помню.'));
+  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'А теперь ты', model: 'spark' });
   const back = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body;
-  ok(back.model === 'claude-sonnet-5-5' && back.messages.some((m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_use' && c.id === 'call_9')) && /всё помню/.test(R.text), 'обратно на Claude: вызовы ChatGPT переведены в tool_use');
-  ok((await api('GET', 'ai/chats/' + chat.id)).model === 'claude-sonnet-5-5', 'чат запомнил последнюю модель');
-  ok(/Холодный и краткий/.test(back.system[0].text) && !/Тёплый/.test(back.system[0].text), 'у каждой модели свой характер: Sonnet получил «холодный», не «тёплый»');
+  ok(back.model === 'claude-opus-5-5' && back.messages.some((m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_use' && c.id === 'call_9')) && /всё помню/.test(R.text), 'обратно на Spark: вызовы Flash переведены в формат его двигателя');
+  ok((await api('GET', 'ai/chats/' + chat.id)).model === 'spark', 'чат запомнил подмодель');
+  ok(/как брат/.test(back.system[0].text) && /# Подача/.test(back.system[0].text), 'свой характер владельца + общая подача');
 
   /* ---------- память и умная уборка ---------- */
   script.push(A.tool('toolu_m', 'memory_save', { text: 'Владелец держит на сервере Minecraft «survival», любит краткие ответы' }), A.text('Запомнил.'));
@@ -181,22 +190,23 @@ try {
   ok((await api('POST', 'ai/memory', { text: 'пароль: hunter2 password=1' }))._status === 400, 'секреты в память не пишутся');
   script.push(O.text('Да, помню про survival.'));
   const chat3 = await api('POST', 'ai/chats', {});
-  R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Что ты обо мне знаешь?', provider: 'openai', model: 'gpt-test' });
-  ok(/<память>[\s\S]*survival/.test(reqs.filter((x) => x.url === '/o/chat/completions').at(-1).body.messages[0].content), 'память видна другой модели в другом чате');
+  R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Что ты обо мне знаешь?', model: 'flash' });
+  ok(/<память>[\s\S]*survival/.test(reqs.filter((x) => x.url === '/o/chat/completions').at(-1).body.messages[0].content), 'память видна другой подмодели в другом чате');
 
   /* ---------- Gemini: подпись мыслей у вызова инструмента возвращается на следующем шаге ---------- */
   ok((await api('PUT', 'ai/providers/gemini', { key: 'AIzaTestKey-1234567890', base: 'http://127.0.0.1:' + LLM + '/g' }))._status === 200, 'ключ Gemini сохранён');
+  await api('PUT', 'ai/settings', { brand: { engines: { omen: [{ provider: 'gemini', model: 'gemini-2.5-flash' }] } } });
   const gtool = O.tool('call_g1', 'tasks_create', { title: 'Позвонить маме' });
   gtool[0][1].choices[0].delta.tool_calls[0].extra_content = { google: { thought_signature: 'SIG-G1' } };
   script.push(gtool, O.text('Готово, задача есть.'));
-  R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Поставь задачу позвонить маме', provider: 'gemini', model: 'gemini-2.5-flash' });
+  R = await own.stream('ai/chats/' + chat3.id + '/send', { text: 'Поставь задачу позвонить маме', model: 'omen' });
   const greq = reqs.filter((x) => x.url === '/g/chat/completions');
   const gm = greq.at(-1).body.messages.find((m) => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].id === 'call_g1');
   ok(/Готово, задача есть/.test(R.text) && gm && gm.tool_calls[0].extra_content.google.thought_signature === 'SIG-G1', 'Gemini: thought_signature вернулась вместе с вызовом');
   const chatG = await api('POST', 'ai/chats', {});
   script.push(A.tool('toolu_g', 'tasks_create', { title: 'Полить цветы' }), A.text('Создал.'), O.text('Вижу всю историю.'));
-  await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Задача: полить цветы', provider: 'anthropic', model: 'claude-opus-5-5' });
-  R = await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Gemini, что было?', provider: 'gemini', model: 'gemini-2.5-flash' });
+  await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Задача: полить цветы', model: 'spark' });
+  R = await own.stream('ai/chats/' + chatG.id + '/send', { text: 'Omen, что было?', model: 'omen' });
   const gh = reqs.filter((x) => x.url === '/g/chat/completions').at(-1).body.messages.filter((m) => m.role === 'assistant' && m.tool_calls);
   ok(gh.length && gh.every((m) => m.tool_calls[0].extra_content && m.tool_calls[0].extra_content.google.thought_signature === 'skip_thought_signature_validator'), 'Gemini: у чужих вызовов из истории — метка пропуска проверки подписи');
   ok(reqs.filter((x) => x.url === '/o/chat/completions').every((x) => !JSON.stringify(x.body).includes('extra_content')), 'ChatGPT не получает полей Gemini');
@@ -217,7 +227,7 @@ try {
   R = await own.stream('ai/chats/' + chat4.id + '/send', { text: 'шаг 5' });
   C = await api('GET', 'ai/chats/' + chat4.id);
   ok(R.names.includes('compact') && /шаги 1–2/.test(C.memory) && C.messages.filter((m) => m.role === 'user').length === 5 && /всё помню/.test(R.text), 'длинный разговор сжался сам (модель написала сводку), переписка цела');
-  ok(/Сожми эту часть разговора/.test(reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body.messages[0].content), 'сводку пишет сама модель');
+  ok(/Сожми эту часть разговора/.test(reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body.messages[0].content[0].text), 'сводку пишет сама модель');
   await api('PUT', 'ai/settings', { context: 'medium' });
 
   /* ---------- стоп, ошибки, переспросить ---------- */
@@ -228,20 +238,35 @@ try {
   ok(R.text.includes('бла') && C.messages.at(-1).role === 'assistant' && C.messages.at(-1).stop === 'stopped' && /бла/.test(C.messages.at(-1).text), 'закрыл поток — модель остановлена, начало ответа сохранено');
   script.push({ status: 401, body: '{"error":{"message":"invalid x-api-key"}}' });
   R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Привет' });
-  ok(R.get('error') && /Ключ не подходит \(401\)/.test(R.get('error').message), 'неверный ключ — понятная ошибка в потоке');
+  ok(R.get('error') && /^SpryzenAI Spark не может подключиться к своим мощностям/.test(R.get('error').message) && !/401|x-api-key|anthropic/i.test(R.get('error').message), 'неверный ключ — понятная ошибка от имени Spark, без кишок провайдера');
+  ok((await api('GET', 'me/events')).events.some((e) => e.kind === 'ai-engine' && /anthropic\/claude-opus-5-5: .*invalid x-api-key/.test(e.detail)), 'подробности сбоя двигателя — в журнале');
+  // запасной двигатель: основной упал до первого слова — ответ подхватывает следующий, владелец сбоя не видит
+  await api('PUT', 'ai/settings', { brand: { engines: { spark: [{ provider: 'anthropic', model: 'claude-opus-5-5' }, { provider: 'openai', model: 'gpt-test' }] } } });
+  script.push({ status: 529, body: '{"error":{"message":"overloaded"}}' }, O.text('Подхватил, я тут.'));
+  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'Ты тут?' });
+  ok(!R.get('error') && R.text === 'Подхватил, я тут.' && R.names.at(-1) === 'done', 'Spark: основной двигатель перегружен — тихо ответил запасной');
+  script.push({ status: 500, body: '{}' }, { status: 500, body: '{}' });
+  R = await own.stream('ai/chats/' + chat.id + '/send', { text: 'А сейчас?' });
+  ok(R.get('error') && /^SpryzenAI Spark сейчас перегружен или недоступен/.test(R.get('error').message), 'упали оба двигателя — одна понятная ошибка');
+  await api('PUT', 'ai/settings', { brand: { engines: { spark: [{ provider: 'anthropic', model: 'claude-opus-5-5' }] } } });
   C = await api('GET', 'ai/chats/' + chat.id);
   const lastUser = C.messages.filter((m) => m.role === 'user').at(-1);
   C = await api('POST', 'ai/chats/' + chat.id + '/truncate', { from: lastUser.id });
   ok(!C.messages.some((m) => m.id >= lastUser.id), '«переспросить»: сообщения с этого места убраны');
   const fresh = await api('POST', 'ai/chats', {});
-  ok((await own.stream('ai/chats/' + fresh.id + '/send', { text: 'x', provider: 'deepseek', model: 'g' }))._status === 400, 'провайдер без ключа — 400 с подсказкой');
+  script.push(A.text('Это Spark.'));
+  R = await own.stream('ai/chats/' + fresh.id + '/send', { text: 'x', provider: 'deepseek', model: 'g' });
+  ok(R.text === 'Это Spark.' && (await api('GET', 'ai/chats/' + fresh.id)).model === 'spark', 'провайдер и модель от клиента игнорируются — только подмодели');
 
   /* ---------- разовый ответ (кнопки ✨) ---------- */
   script.push(A.text('Короткий пересказ.'));
   R = await own.stream('ai/quick', { prompt: 'Перескажи', text: 'Длинный текст заметки' });
   const q = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body;
-  ok(/Тёплый и дружелюбный/.test(q.system[0].text), '✨ тоже с характером модели');
-  ok(R.text === 'Короткий пересказ.' && !q.tools && /<text>\nДлинный текст заметки/.test(q.messages[0].content), '✨ разовый ответ: без инструментов и истории');
+  ok(/как брат/.test(q.system[0].text) && /# Задача/.test(q.system[0].text), '✨ тоже с характером SpryzenAI');
+  ok(R.text === 'Короткий пересказ.' && !q.tools && /<text>\nДлинный текст заметки/.test(q.messages[0].content[0].text), '✨ разовый ответ: без инструментов и истории');
+  script.push(O.text('Flash кратко.'));
+  R = await own.stream('ai/quick', { prompt: 'Перескажи', text: 'текст', model: 'flash' });
+  ok(R.text === 'Flash кратко.', '✨ можно попросить и другую подмодель');
 
   /* ---------- список, поиск, закрепление, удаление ---------- */
   await api('PUT', 'ai/chats/' + chat.id, { pinned: true, title: 'Покупки и дела' });
@@ -256,6 +281,21 @@ try {
   await g.api('POST', 'invite/finish', { ticket: gs.ticket, code: code(gs.secret) });
   for (const [m, pth] of [['GET', 'ai/settings'], ['GET', 'ai/chats'], ['POST', 'ai/chats/' + chat.id + '/send'], ['POST', 'ai/quick'], ['PUT', 'ai/providers/openai']])
     ok((await g.api(m, pth, m === 'GET' ? undefined : {}))._status === 403, 'гостю закрыто: ' + m + ' ' + pth);
+
+  /* ---------- быстрые файлы: карта папок в подсказке, файл в новой подпапке — одним вызовом ---------- */
+  fs.mkdirSync(path.join(DATA, 'files/Учёба/Математика/Алгебра'), { recursive: true });
+  const fchat = await api('POST', 'ai/chats', { provider: 'anthropic', model: chat.model });
+  script.push(A.tool('toolu_f', 'files_write', { path: '/Учёба/Математика/Геометрия/конспект.md', text: '# Треугольники' }), A.text('Создал.'));
+  R = await own.stream('ai/chats/' + fchat.id + '/send', { text: 'создай конспект по геометрии в папке математики' });
+  const fsys = reqs.filter((x) => x.url === '/a/v1/messages').at(-2).body;
+  const sysText = JSON.stringify(fsys.system);
+  ok(/папки_хранилища/.test(sysText) && /Математика\/[^"]*Алгебра\//.test(sysText) && /минимум шагов/.test(sysText), 'ИИ сразу видит карту папок и правило «минимум шагов»');
+  ok(fs.readFileSync(path.join(DATA, 'files/Учёба/Математика/Геометрия/конспект.md'), 'utf8') === '# Треугольники', 'файл в новой подпапке — одним вызовом, папка создалась сама');
+  ok(fsys.tools.some((t) => t.name === 'files_tree') && fsys.tools.some((t) => t.name === 'files_search' && t.input_schema.properties.dirs), 'есть files_tree и поиск только папок');
+  script.push(A.tool('toolu_f2', 'files_search', { q: 'алгебра', dirs: true }), A.text('Нашёл.'));
+  R = await own.stream('ai/chats/' + fchat.id + '/send', { text: 'где папка алгебры?' });
+  const fres = reqs.filter((x) => x.url === '/a/v1/messages').at(-1).body.messages.at(-1).content.find((c) => c.type === 'tool_result');
+  ok(fres && /Учёба\/Математика\/Алгебра/.test(JSON.stringify(fres.content)), 'поиск папки без учёта регистра');
 
   /* ---------- Telegram ---------- */
   script.push(A.tool('toolu_t', 'tasks_list', { filter: 'open' }), A.text('Открыта одна задача: купить молоко.'));

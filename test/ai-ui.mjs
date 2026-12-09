@@ -78,7 +78,7 @@ try {
   ok(/работает/.test(await claude.locator('.badge').textContent()) && await claude.locator('.ai-m').count() === 3, 'ключ сохранён, «Проверить» загрузил 3 модели');
   await claude.locator('.ai-m', { hasText: 'claude-sonnet-5-5' }).click();
   await page.waitForFunction(() => document.querySelector('.ai-m.on'));
-  ok(await page.locator('.ai-def select').inputValue() === 'anthropic' && await page.locator('.ai-def input').inputValue() === 'claude-opus-5-5', 'модель по умолчанию — Claude Opus 5.5');
+  ok(await page.locator('.sz-tcard').count() === 3 && await page.locator('.sz-tcard .badge', { hasText: 'автоматически' }).count() === 3 && /Ты — SpryzenAI/.test(await page.locator('.sz-prompt-ta').inputValue()), 'SpryzenAI: характер, три подмодели готовы на первой же мощности');
   const ds = page.locator('.ai-prov', { has: page.locator('.ai-prov-n b', { hasText: 'DeepSeek' }) }).first();
   await ds.locator('.ai-prov-h').click();
   await ds.locator('input[type=password]').fill('sk-deepseek-ui-0000');
@@ -86,6 +86,18 @@ try {
   await ds.getByRole('button', { name: 'Сохранить' }).click();
   await ds.locator('.ai-m').first().waitFor();
   ok(!(await page.content()).includes('sk-ant-ui-test-5678'), 'ключ на странице не виден');
+  // Flash — на свой двигатель: DeepSeek
+  const flash = page.locator('.sz-tcard', { has: page.locator('.sz-tier-ic.sz-flash') });
+  await flash.getByRole('button', { name: 'Назначить двигатель' }).click();
+  await flash.locator('.sz-eng').waitFor();
+  await flash.locator('.sz-eng select').selectOption('deepseek');
+  await page.waitForFunction(() => document.querySelector('.sz-tcard .sz-tier-ic.sz-flash')?.closest('.sz-tcard').querySelector('.sz-eng select')?.value === 'deepseek');
+  await flash.locator('.sz-eng input').fill('deepseek-chat');
+  await flash.locator('.sz-eng input').press('Tab');
+  await page.waitForFunction(() => document.querySelector('.sz-tcard .sz-tier-ic.sz-flash')?.closest('.sz-tcard').querySelector('.badge.ok'));
+  const eng = (await api('GET', 'ai/settings')).brand.engines.flash;
+  ok(eng.length === 1 && eng[0].provider === 'deepseek' && eng[0].model === 'deepseek-chat', 'Flash получил свой двигатель через настройки');
+  await shot('a1b-tiers');
   await page.keyboard.press('Escape');
 
   /* ---------- чат: действие агента ---------- */
@@ -119,24 +131,25 @@ try {
   await page.waitForFunction(() => /Удалил задачу/.test(document.querySelector('.ai-main .ai-msgs').innerText) && !document.querySelector('.ai-main .ai-send.stop'));
   ok((await api('GET', 'tasks/' + tid))._status === 404 || (await api('GET', 'tasks/' + tid)).deleted, '«Разрешить» — удалено');
 
-  /* ---------- смена модели посреди чата ---------- */
+  /* ---------- смена подмодели посреди чата ---------- */
+  ok(/Spark/.test(await page.locator('.ai-main .ai-model').innerText()), 'чат на Spark по умолчанию');
   await page.locator('.ai-main .ai-model').click();
-  await page.locator('.ai-pick-m', { hasText: 'deepseek-chat' }).waitFor();
-  ok(await page.locator('.ai-pick-m.on', { hasText: 'claude-opus-5-5' }).count() === 1 && await page.locator('.ai-pick-g').count() === 2, 'выбор модели: оба провайдера, текущая отмечена');
+  await page.locator('.sz-tier').first().waitFor();
+  ok(await page.locator('.sz-tier').count() === 3 && await page.locator('.sz-tier.on', { has: page.locator('.sz-tier-ic.sz-spark') }).count() === 1 && !/claude|deepseek|anthropic/i.test(await page.locator('.sz-tiers').innerText()), 'выбор подмодели: Flash, Omen, Spark — без имён двигателей, текущая отмечена');
   await shot('a4-models');
-  await page.locator('.ai-pick-m', { hasText: 'deepseek-chat' }).click();
-  ok(/DeepSeek · deepseek-chat/.test(await page.locator('.ai-main .ai-model').innerText()), 'модель чата сменилась');
+  await page.locator('.sz-tier', { has: page.locator('.sz-tier-ic.sz-flash') }).click();
+  ok(/Flash/.test(await page.locator('.ai-main .ai-model').innerText()), 'подмодель чата сменилась');
   script.push(O.text('Это DeepSeek: вижу, что ты удалил задачу про страховку.'));
   await input.fill('Что мы только что сделали?');
   await input.press('Enter');
   await page.waitForFunction(() => /Это DeepSeek/.test(document.querySelector('.ai-main .ai-msgs').innerText) && !document.querySelector('.ai-main .ai-send.stop'));
-  ok(reqs.at(-1).url === '/o/chat/completions' && reqs.at(-1).body.messages.some((m) => m.tool_calls && m.tool_calls[0].function.name === 'tasks_delete'), 'DeepSeek получил историю Claude вместе с действиями');
-  ok(await page.locator('.ai-main .ai-meta', { hasText: 'deepseek-chat' }).count() === 1 && await page.locator('.ai-main .ai-meta', { hasText: 'claude-opus-5-5' }).count() >= 1, 'у каждого ответа подписана модель');
+  ok(reqs.at(-1).url === '/o/chat/completions' && reqs.at(-1).body.messages.some((m) => m.tool_calls && m.tool_calls[0].function.name === 'tasks_delete'), 'двигатель Flash получил историю Spark вместе с действиями');
+  ok(await page.locator('.ai-main .ai-meta', { hasText: 'Flash' }).count() === 1 && await page.locator('.ai-main .ai-meta', { hasText: 'Spark' }).count() >= 1 && !/claude|deepseek/i.test(await page.locator('.ai-main .ai-msgs').evaluate((e) => [...e.querySelectorAll('.ai-meta')].map((x) => x.innerText).join())), 'у каждого ответа подписана подмодель, имён двигателей нет');
 
   /* ---------- правка своего сообщения ---------- */
   script.push(A.text('Исправленный ответ.'));
   await page.locator('.ai-main .ai-model').click();
-  await page.locator('.ai-pick-m', { hasText: 'claude-opus-5-5' }).click();
+  await page.locator('.sz-tier', { has: page.locator('.sz-tier-ic.sz-spark') }).click();
   const lastMe = page.locator('.ai-main .ai-msg.me').last();
   await lastMe.hover();
   await lastMe.locator('button[title^="Изменить"]').click();
@@ -159,7 +172,7 @@ try {
   ok(/удалили задачу/.test(await page.locator('.sheet textarea').inputValue()), 'сводку можно посмотреть и поправить');
   await shot('a4b-summary');
   await page.keyboard.press('Escape');
-  await page.locator('.ai-side button[aria-label="Настройки ИИ"]').click();
+  await page.locator('.ai-side button[aria-label="Настройки SpryzenAI"]').click();
   await page.locator('.ai-mem').first().waitFor();
   ok(/Грузию/.test(await page.locator('.ai-memlist').innerText()) && await page.locator('.ai-set .seg button').count() >= 3, 'в настройках — долгая память и размер контекста');
   await page.keyboard.press('Escape');
@@ -212,18 +225,16 @@ try {
   ok(true, 'исправленная заметка сохранилась');
   ok(/текст заметки/.test(JSON.stringify(reqs.at(-1).body.messages)) || /Грузию/.test(JSON.stringify(reqs.at(-1).body.messages)), 'модели ушёл текст заметки');
 
-  /* ---------- характер модели прямо из чата ---------- */
+  /* ---------- характер SpryzenAI одинаков в шторке ---------- */
   await page.keyboard.press('Control+j');
   await page.locator('.ai-drawer.open').waitFor();
-  await page.locator('.ai-drawer .ai-mood').click();
-  await page.locator('.sheet .ai-chip', { hasText: 'Тёплый друг' }).click();
-  await page.locator('.sheet-actions button', { hasText: 'Сохранить' }).click();
-  await page.waitForFunction(() => document.querySelector('.ai-drawer .ai-mood.on'));
+  ok(await page.locator('.ai-drawer .ai-mood').count() === 0, 'отдельных характеров у моделей больше нет');
   script.push(A.text('Привет, брат! 😊'));
   await page.locator('.ai-drawer .ai-in').fill('Привет');
   await page.locator('.ai-drawer .ai-in').press('Enter');
   await page.waitForFunction(() => /Привет, брат/.test(document.querySelector('.ai-drawer .ai-msgs').innerText) && !document.querySelector('.ai-drawer .ai-send.stop'));
-  ok(/старший брат/.test(reqs.filter((r) => r.url === '/a/v1/messages').at(-1).body.system[0].text), 'характер «Тёплый друг» ушёл в системный промпт Opus');
+  const sysT = reqs.filter((r) => r.url === '/a/v1/messages').at(-1).body.system[0].text;
+  ok(/SpryzenAI/.test(sysT) && /# Подача/.test(sysT) && !/claude|anthropic/i.test(sysT), 'в системном промпте — личность SpryzenAI без следов двигателя');
   await page.keyboard.press('Escape');
 
   /* ---------- ✨ в задаче: разбить на шаги ---------- */
@@ -260,8 +271,8 @@ try {
 
   /* ---------- Ctrl+K ---------- */
   await page.keyboard.press('Control+k');
-  await page.locator('.pal-in').fill('ключи и модели');
-  ok(await page.locator('.pal-item', { hasText: 'ИИ: ключи и модели' }).count() === 1, 'Ctrl+K: ИИ-команды');
+  await page.locator('.pal-in').fill('подмодели');
+  ok(await page.locator('.pal-item', { hasText: 'SpryzenAI: характер, подмодели и мощности' }).count() === 1, 'Ctrl+K: команды SpryzenAI');
   await page.keyboard.press('Escape');
 
   /* ---------- телефон ---------- */

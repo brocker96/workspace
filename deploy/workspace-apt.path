@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace — следит за заявками «Магазина» рабочего стола
+
+[Path]
+PathModified=/var/lib/workspace/apt-request.json
+Unit=workspace-apt.service
+
+[Install]
+WantedBy=paths.target

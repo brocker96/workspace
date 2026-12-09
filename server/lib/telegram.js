@@ -30,8 +30,14 @@ export function send(chatId, text, { buttons, silent = false } = {}) {
   return call('sendMessage', { chat_id: chatId, text: String(text).slice(0, 4096), parse_mode: 'HTML', disable_web_page_preview: true, disable_notification: silent, reply_markup: keyboard(buttons) });
 }
 
-/** Отправить всем разрешённым чатам. */
+// всё, что уходит в Telegram, — ещё и в уведомления Workspace (колокольчик, пуш); регистрирует notify.js
+let hook = null;
+export const onNotify = (fn) => { hook = fn; };
+/** Отправить всем разрешённым чатам (и в уведомления Workspace; opts.app === false — только в Telegram).
+ *  opts.mod / opts.url / opts.level — раздел, ссылка (#/…) и важность для уведомления. */
 export async function notify(text, opts = {}) {
+  if (hook && !opts.chats) { try { hook(text, opts); } catch { /* уведомления не должны ломать Telegram */ } }
+  if (opts.tg === false) return { sent: 0 };
   if (!telegramReady()) return { sent: 0 };
   const chats = opts.chats || telegramChats();
   let sent = 0;

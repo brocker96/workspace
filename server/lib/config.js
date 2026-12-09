@@ -64,7 +64,8 @@ export const config = {
   mailSmtp: get('WS_MAIL_SMTP', '127.0.0.1:25'),
   // контроллер Rspamd: обучение спам-фильтра кнопками «Спам / Не спам» (с 127.0.0.1 пароль не нужен)
   mailRspamd: get('WS_MAIL_RSPAMD', 'http://127.0.0.1:11334'),
-  mailPollMs: +get('WS_MAIL_POLL_MS', 60000),
+  mailPollMs: +get('WS_MAIL_POLL_MS', 20000),
+  pushAnyHost: get('WS_PUSH_ANY_HOST', '') === '1', // только для тестов: пуш на свой фейковый сервер
   xrayMode: get('WS_XRAY', 'systemd'),
   xrayBin: get('WS_XRAY_BIN', '/usr/local/bin/xray'),
   xrayApiPort: +get('WS_XRAY_API_PORT', 10085),
@@ -78,6 +79,13 @@ export const config = {
   wgSync: get('WS_WG_SYNC', ''),
   gateTickMs: +get('WS_GATE_TICK_MS', 60000),
   panelTarget: get('WS_PANEL_TARGET', '127.0.0.1:443'),
+  // рабочий стол: установка программ через apt — root-служба workspace-apt; WS_APT_SYNC — команда для тестов и разработки
+  aptSync: get('WS_APT_SYNC', ''),
+  aptCache: get('WS_APT_CACHE', 'apt-cache'),
+  flathubApi: get('WS_FLATHUB_API', 'https://flathub.org/api/v2'),
+  flatpak: get('WS_FLATPAK', 'flatpak'),
+  novncDir: get('WS_NOVNC_DIR', '/usr/share/novnc'), // noVNC рисует графические программы в окне
+  appDirs: get('WS_APP_DIRS', '/usr/share/applications:/usr/local/share/applications:/var/lib/flatpak/exports/share/applications'),
   // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
   vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };

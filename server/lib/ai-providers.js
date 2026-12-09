@@ -95,6 +95,13 @@ function toAnthropic(messages) {
       last.content = m.role === 'user' ? [...a.filter((x) => x.type === 'tool_result'), ...b.filter((x) => x.type === 'tool_result'), ...a.filter((x) => x.type !== 'tool_result'), ...b.filter((x) => x.type !== 'tool_result')] : [...a, ...b];
     } else merged.push({ ...m });
   }
+  // метка кеша на последнем сообщении: следующий шаг (после инструмента) читает переписку из кеша, а не заново
+  const last = merged[merged.length - 1];
+  if (last) {
+    const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content.map((b) => ({ ...b }));
+    const i = blocks.length - 1;
+    if (!/thinking/.test(blocks[i].type)) { blocks[i].cache_control = { type: 'ephemeral' }; last.content = blocks; }
+  }
   return merged;
 }
 // Gemini подписывает свои «мысли» перед вызовом инструмента (extra_content.google.thought_signature) и требует вернуть
@@ -144,7 +151,7 @@ async function streamAnthropic(base, p, req, on, signal) {
   const blocks = [], usage = { in: 0, out: 0 };
   let stop = null, err = null, text = '';
   await readSSE(res, (_ev, d) => {
-    if (d.type === 'message_start' && d.message && d.message.usage) usage.in += (d.message.usage.input_tokens || 0) + (d.message.usage.cache_read_input_tokens || 0) + (d.message.usage.cache_creation_input_tokens || 0);
+    if (d.type === 'message_start' && d.message && d.message.usage) { usage.in += (d.message.usage.input_tokens || 0) + (d.message.usage.cache_read_input_tokens || 0) + (d.message.usage.cache_creation_input_tokens || 0); usage.cached = d.message.usage.cache_read_input_tokens || 0; }
     else if (d.type === 'content_block_start') {
       const b = { ...d.content_block };
       if (b.type === 'tool_use') { b._json = ''; if (on.tool) on.tool(b.name); }

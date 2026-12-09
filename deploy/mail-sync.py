@@ -210,6 +210,55 @@ for line in r.stdout.splitlines():
         tls['until'] = line[9:]
     if line.startswith('issuer='):
         tls['issuer'] = line[7:].strip()
+# ---------- доставляемость: исходящие по IPv4, чистые заголовки ----------
+# Gmail и другие строго проверяют IPv6-отправителя (PTR, SPF) — у VPS IPv6 обычно без PTR, и письма уходят в спам.
+# Поэтому по умолчанию наружу шлём только по IPv4; включить IPv6 можно в Workspace, когда для него заведён PTR.
+def pval(spec):
+    """значение параметра службы из master.cf (postconf -P), пусто — если не задан"""
+    out_ = run('postconf', '-P', spec).stdout.strip()
+    return out_.split(' = ', 1)[1].strip() if ' = ' in out_ else ''
+
+
+deliver = data.get('deliver') or {}
+v6 = []
+try:
+    with open('/proc/net/if_inet6') as f:
+        for line in f:
+            p = line.split()
+            if len(p) >= 6 and p[3] == '00' and p[5] != 'lo' and not p[0].startswith('fe80'):
+                v6.append(':'.join(p[0][i:i + 4] for i in range(0, 32, 4)))
+except OSError:
+    pass
+out6 = bool(deliver.get('ipv6')) and bool(v6)
+tune = False
+if out6 and pval('smtp/unix/inet_protocols'):
+    run('postconf', '-PX', 'smtp/unix/inet_protocols')
+    tune = True
+elif not out6 and pval('smtp/unix/inet_protocols') != 'ipv4':
+    run('postconf', '-P', 'smtp/unix/inet_protocols=ipv4')
+    tune = True
+if run('postconf', '-h', 'smtp_address_preference').stdout.strip() != 'ipv4':
+    run('postconf', '-e', 'smtp_address_preference = ipv4')
+    tune = True
+# письма из почтовых программ: убрать домашний IP отправителя и «подпись» программы — спам-фильтры
+# считают домашние адреса подозрительными (Spamhaus PBL). Подпись DKIM эти заголовки не затрагивает.
+CLEAN = f'{PF}/submission_header_cleanup'
+if write(CLEAN, '/^Received:.*\\(Authenticated sender:/ IGNORE\n/^Received:.*with ESMTPSA/ IGNORE\n'
+         '/^X-Originating-IP:/ IGNORE\n/^X-Mailer:/ IGNORE\n/^User-Agent:/ IGNORE\n'):
+    tune = True
+if 'subcleanup' not in run('postconf', '-M', 'subcleanup/unix').stdout:
+    run('postconf', '-M', 'subcleanup/unix=subcleanup unix n - y - 0 cleanup')
+    tune = True
+if pval('subcleanup/unix/header_checks') != f'regexp:{CLEAN}':
+    run('postconf', '-P', f'subcleanup/unix/header_checks=regexp:{CLEAN}')
+    tune = True
+for svc in ('submission', 'submissions'):
+    if run('postconf', '-M', f'{svc}/inet').stdout.strip() and pval(f'{svc}/inet/cleanup_service_name') != 'subcleanup':
+        run('postconf', '-P', f'{svc}/inet/cleanup_service_name=subcleanup')
+        tune = True
+maps_changed = maps_changed or tune
+ipv6 = {'has': bool(v6), 'addr': v6[0] if v6 else '', 'out': out6}
+
 # уже запущенные процессы Postfix видят новые карты не сразу — перечитать, чтобы новый адрес работал с первого письма
 if reload_tls or maps_changed:
     run('postfix', 'reload')
@@ -232,6 +281,11 @@ for line in r.stdout.splitlines():
     queue['total'] += 1
     if m.get('queue_name') == 'deferred':
         queue['deferred'] += 1
+        # почему не уходит: ответ сервера получателя (Gmail прямо пишет, чего не хватает)
+        for rc in (m.get('recipients') or [])[:3]:
+            why = rc.get('delay_reason')
+            if why and len(queue.setdefault('reasons', [])) < 10:
+                queue['reasons'].append({'to': str(rc.get('address', ''))[:200], 'why': str(why)[:600], 'at': int(m.get('arrival_time') or 0) * 1000})
 
 
 def du(p):
@@ -266,6 +320,6 @@ if users_changed:
     time.sleep(1.2)
 write(out, json.dumps({
     'ts': int(time.time() * 1000), 'host': host, 'services': services, 'queue': queue, 'tls': tls,
-    'dkim': dkim, 'usage': usage, 'port25': p25, 'purged': purged, 'errors': errors,
+    'dkim': dkim, 'usage': usage, 'port25': p25, 'purged': purged, 'errors': errors, 'ipv6': ipv6,
     'counts': {'domains': len(domains), 'mailboxes': len(boxes), 'aliases': len(aliases)},
 }, ensure_ascii=False))

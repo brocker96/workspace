@@ -30,13 +30,13 @@ export async function readJson(req, limit = 1 << 20) {
 
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-  "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
+  "font-src 'self'", "connect-src 'self'", "frame-ancestors 'self'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
 ].join('; ');
 export function securityHeaders(res) {
   res.setHeader('Content-Security-Policy', CSP);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // окна рабочего стола — свои же страницы во фреймах; чужим сайтам нельзя
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   if (config.secureCookies) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -73,13 +73,13 @@ export function router() {
 /* ---------- статика ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const WEB = path.join(config.root, 'web');
-export function serveStatic(req, res, urlPath) {
+export function serveStatic(req, res, urlPath, root = WEB) {
   let rel = decode(urlPath);
   if (rel == null || rel.includes('\0')) return false;
   rel = rel.replace(/\\/g, '/');
   if (rel === '/' || rel === '') rel = '/index.html';
-  const file = path.normalize(path.join(WEB, rel));
-  if (!file.startsWith(WEB + path.sep)) return false;
+  const file = path.normalize(path.join(root, rel));
+  if (!file.startsWith(root + path.sep)) return false;
   let st;
   try { st = fs.statSync(file); } catch { return false; }
   if (!st.isFile()) return false;

@@ -123,12 +123,13 @@ export function alertButtons(key, checkId) {
   return rows;
 }
 function deliver(level, title, text, { key, checkId, buttons, loud = false } = {}) {
-  if (!telegramReady() || (key && isMuted(key))) return;
+  if (key && isMuted(key)) return;
   const s = getMonitorSettings();
   const quiet = inQuiet(s) && !(level === 'crit' && s.quiet.loudCritical);
   const silent = quiet || (!loud && (level === 'info' || level === 'ok'));
   const msg = ICON[level] + ' <b>' + esc(title) + '</b>' + (text ? '\n' + esc(text) : '');
-  notify(msg, { buttons: buttons !== undefined ? buttons : alertButtons(key, checkId), silent }).catch(() => {});
+  const srv = key && key.startsWith('server:');
+  notify(msg, { buttons: buttons !== undefined ? buttons : alertButtons(key, checkId), silent, mod: srv ? 'servers' : 'monitor', level, url: srv ? '#/m/servers' : '#/m/monitor' }).catch(() => {});
 }
 const openAlert = (key) => db.prepare('SELECT id, ts, level FROM alerts WHERE key = ? AND resolved IS NULL').get(key);
 /** Открыть инцидент (если по этому ключу уже открыт — молчим). */
@@ -608,7 +609,7 @@ export function buildSummary() {
 }
 export async function sendSummary() {
   const u = appUrl('#/m/monitor');
-  return notify(buildSummary(), { silent: inQuiet(), buttons: u ? [[{ text: 'Открыть мониторинг', url: u }]] : undefined });
+  return notify(buildSummary(), { app: false, silent: inQuiet(), buttons: u ? [[{ text: 'Открыть мониторинг', url: u }]] : undefined });
 }
 function summaryTick() {
   const s = getMonitorSettings();

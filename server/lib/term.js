@@ -12,14 +12,16 @@ const sessions = new Map(); // id → сессия
 
 const clamp = (v, a, b, d) => { v = Math.floor(+v); return Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
 
-export function list() {
-  return [...sessions.values()].map((s) => ({
+/** uid — гость: видит только свои сессии; null — владелец: видит все */
+const mine = (s, uid) => uid == null || s.uid === uid;
+export function list(uid = null) {
+  return [...sessions.values()].filter((s) => mine(s, uid)).map((s) => ({
     id: s.id, host: s.host.id, name: s.host.name, title: s.title, created: s.created,
     attached: !!s.ws, exited: s.exited, last: s.last,
   })).sort((a, b) => a.created - b.created);
 }
 
-export async function open(hostId, creds, trust, cols, rows) {
+export async function open(hostId, creds, trust, cols, rows, uid = null) {
   if ([...sessions.values()].filter((s) => !s.exited).length >= MAX_SESSIONS) fail(429, 'Открыто слишком много сессий — закрой ненужные');
   const host = hostGet(hostId);
   const { conn } = await sshOpen(host, creds, trust);
@@ -28,7 +30,7 @@ export async function open(hostId, creds, trust, cols, rows) {
     .catch((e) => { conn.end(); fail(502, 'Сервер не дал оболочку: ' + e.message); });
   const s = {
     id: crypto.randomBytes(9).toString('base64url'), host, conn, stream, title: host.user + '@' + host.host,
-    created: Date.now(), last: Date.now(), cols, rows, chunks: [], size: 0, ws: null, exited: false, timer: null,
+    created: Date.now(), last: Date.now(), cols, rows, chunks: [], size: 0, ws: null, exited: false, timer: null, uid,
   };
   sessions.set(s.id, s);
   const onData = (d) => {
@@ -62,9 +64,9 @@ export async function open(hostId, creds, trust, cols, rows) {
 }
 
 /** подключить браузер к сессии; старое подключение (другая вкладка) отбирается */
-export function attach(id, ws) {
+export function attach(id, ws, uid = null) {
   const s = sessions.get(id);
-  if (!s) return null;
+  if (!s || !mine(s, uid)) return null;
   if (s.ws && s.ws !== ws) { s.ws.json({ t: 'taken' }); s.ws.close(4001, 'taken'); }
   s.ws = ws;
   clearTimeout(s.timer);
@@ -91,9 +93,9 @@ export function attach(id, ws) {
   return s;
 }
 
-export function kill(id) {
+export function kill(id, uid = null) {
   const s = sessions.get(id);
-  if (!s) return false;
+  if (!s || !mine(s, uid)) return false;
   sessions.delete(id);
   clearTimeout(s.timer);
   try { s.stream.close(); } catch { /* */ }

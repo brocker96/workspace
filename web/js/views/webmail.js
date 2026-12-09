@@ -30,11 +30,11 @@
   const b64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(file); });
 
   // гостю «Управление» не показываем — у него только свои ящики
-  W.mailTabs = (cur) => W.isGuest() ? null : h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
+  W.mailTabs = (cur) => W.limited('mail', 'admin') ? null : h('div.seg.wm-tabs', h('button' + (cur === 'web' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail') }, icon('mail'), 'Письма'),
     h('button' + (cur === 'admin' ? '.on' : ''), { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), 'Управление'));
 
   W.modViews.mail = function (sub) {
-    const guest = W.isGuest();
+    const guest = W.limited('mail', 'admin');
     if (sub === 'admin' && !guest) return W.mailAdmin();
     const page = h('div.page.wm-page');
     const S = { boxes: [], box: null, folders: [], folder: 'INBOX', list: null, page: 1, q: '', unread: false, open: null, msg: null, images: false };
@@ -65,9 +65,13 @@
           h('button.btn.primary', { type: 'button', onclick: () => W.go('#/m/mail/admin') }, icon('settings'), 'Открыть «Управление»')));
         return;
       }
-      const saved = +localStorage.getItem('ws:mailBox');
+      // из уведомления: #/m/mail?box=3&uid=42 — нужный ящик и сразу письмо
+      const qp = new URLSearchParams(location.hash.split('?')[1] || '');
+      const saved = +qp.get('box') || +localStorage.getItem('ws:mailBox');
       S.box = S.boxes.find((b) => b.id === saved) || S.boxes[0];
+      if (+qp.get('box') === S.box.id) localStorage.setItem('ws:mailBox', S.box.id);
       await openFolder('INBOX');
+      if (+qp.get('uid') && +qp.get('box') === S.box.id) openMsg(+qp.get('uid'));
     }
     async function loadFolders() {
       try { S.folders = (await api.get(base() + '/folders')).folders; } catch (e) { W.toast(e.message, 'bad'); }
@@ -91,9 +95,12 @@
     async function refresh() {
       if (!S.box || document.hidden || document.querySelector('.overlay')) return;
       const keep = S.page; S.page = 1;
-      await loadFolders();
-      try { const r = await api.get(base() + '/messages' + q('&page=1' + (S.q ? '&q=' + enc(S.q) : '') + (S.unread ? '&unread=1' : ''))); if (keep === 1) { S.list = r; renderList(); } } catch { /* следующая попытка */ }
+      // пока ждали ответа, могли уйти в другую папку/ящик или поменять поиск — тогда старый ответ выбрасываем
+      const was = [S.box && S.box.id, S.folder, S.q, S.unread].join('\u0000'), same = () => [S.box && S.box.id, S.folder, S.q, S.unread].join('\u0000') === was;
+      const url = base() + '/messages' + q('&page=1' + (S.q ? '&q=' + enc(S.q) : '') + (S.unread ? '&unread=1' : ''));
       S.page = keep;
+      await loadFolders();
+      try { const r = await api.get(url); if (keep === 1 && S.page === 1 && same()) { S.list = r; renderList(); } } catch { /* следующая попытка */ }
     }
 
     /* ---------- слева: ящик, «Написать», папки ---------- */
@@ -188,7 +195,7 @@
         ...(atts ? [atts] : []), body);
     }
     /* ---------- ИИ: пересказ, ответ, задачи из письма ---------- */
-    const aiOn = () => W.ai && !W.isGuest();
+    const aiOn = () => W.ai && W.can('ai', 'chat');
     const msgText = (m) => 'От: ' + (m.from[0] ? fullAddr(m.from[0]) : '') + '\nКому: ' + m.to.map(fullAddr).join(', ') + '\nДата: ' + long(m.date) + '\nТема: ' + (m.subject || '') + '\n\n' + (m.text || '(письмо только в HTML)').slice(0, 40000);
     function aiRead(m) {
       if (!aiOn()) return null;
@@ -335,6 +342,9 @@
 
     start();
     timer = setInterval(refresh, 30000);
-    return { el: page, title: 'Почта', destroy: () => { clearInterval(timer); if (W.aiCtx) delete W.aiCtx.mail; }, onShow: () => { if (S.box) refresh(); } };
+    // новое письмо — список обновляется сразу, без ожидания
+    const onNote = (e) => { if (e.detail && e.detail.type === 'n' && e.detail.n.mod === 'mail') { S.dirty = true; if (W.isActivePane(page)) refresh(); } };
+    addEventListener('ws:notify', onNote);
+    return { el: page, title: 'Почта', destroy: () => { clearInterval(timer); removeEventListener('ws:notify', onNote); if (W.aiCtx) delete W.aiCtx.mail; }, onShow: () => { if (S.box) refresh(); } };
   };
 })();

@@ -102,6 +102,15 @@ try {
   await page.mouse.move(0, 0);
   await shot('m5-page');
 
+  // не в спам: оценка, проверки по группам, чёрные списки, проверочное письмо, советы
+  await page.locator('.mail-doms').getByRole('button', { name: /Доставляемость/ }).click();
+  await page.locator('.sheet .dl-ring').waitFor({ timeout: 30000 });
+  ok(/из 10/.test(await page.locator('.sheet .dl-ring').textContent()) && await page.locator('.sheet .dl-group').count() === 5, 'не в спам: оценка из 10, три группы проверок, проверочное письмо и советы');
+  ok(await page.locator('.sheet .dl-item').count() >= 11 && await page.locator('.sheet .dl-bl').count() === 8, 'все проверки и 8 чёрных списков');
+  ok(/Как выбраться из спама/.test(await page.locator('.sheet').textContent()) && await page.locator('.sheet .dl-test-row select option').count() >= 1, 'советы и выбор ящика для проверочного письма');
+  await shot('m5b-deliver');
+  await btn('Готово').click();
+
   // отключить вход
   const li = page.locator('.mail-boxes').locator('.li', { hasText: 'me@example.test' });
   await li.getByRole('button', { name: /Действия/ }).click();
@@ -122,6 +131,11 @@ try {
   await pp.locator('.sheet .mail-dns-sum').waitFor();
   ok(await pp.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1, 'шторка DNS на телефоне — длинный DKIM переносится');
   await shot('m7-phone-dns', pp);
+  await pp.locator('.sheet').getByRole('button', { name: 'Готово' }).click();
+  await pp.getByRole('button', { name: 'Не в спам: проверка' }).click();
+  await pp.locator('.sheet .dl-ring').waitFor({ timeout: 30000 });
+  ok(await pp.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1, 'не в спам на телефоне — без прокрутки вбок');
+  await shot('m7b-phone-deliver', pp);
   await ph.close();
 
   // удалить домен целиком

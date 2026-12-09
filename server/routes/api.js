@@ -3,16 +3,17 @@ import { db, getSetting, setSetting, logEvent } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { fail } from '../lib/http.js';
 import * as A from '../lib/auth.js';
-import { guestMail } from '../lib/access.js';
+import { guestMail, permsJson, accessOf } from '../lib/access.js';
 import { snapshot } from '../lib/system.js';
 import { disconnectAll } from '../lib/sftp.js';
 import { killAll as killTerminals } from '../lib/term.js';
+import { killAll as killGui } from '../lib/gui.js';
 import { notify, botInfo, telegramReady, telegramChats, tg } from '../lib/telegram.js';
 
 const ISSUER = 'Workspace';
 const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const userByName = (n) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(n || '').trim());
-const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null, mail: u.role === 'guest' ? guestMail(u.id) : null });
+const publicUser = (u) => ({ id: u.id, username: u.username, created: u.created, recoveryLeft: JSON.parse(u.recovery || '[]').length, role: u.role || 'owner', vpn: u.role === 'guest' ? u.vpn_max || 0 : null, mail: u.role === 'guest' ? guestMail(u.id) : null, perms: u.role === 'guest' ? permsJson(u.id) : null, servers: u.role === 'guest' ? accessOf(u.id).size : null });
 
 function device(ua) {
   ua = String(ua || '');
@@ -20,17 +21,18 @@ function device(ua) {
   const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'браузер';
   return br + ', ' + os;
 }
-function loginAlert(kind, ctx, extra = '') {
+function loginAlert(kind, ctx, extra = '', quiet = false) {
   const when = new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
   const text = (kind === 'ok' ? '🔐 <b>Вход в Workspace</b>' : '⚠️ <b>Неудачный вход в Workspace</b>') +
     '\n' + tg.esc(device(ctx.ua)) + ' · <code>' + tg.esc(ctx.ip) + '</code>\n' + when + (extra ? '\n' + tg.esc(extra) : '');
-  notify(text).catch(() => {});
+  notify(text, { mod: 'security', level: kind === 'ok' ? 'info' : 'warn', url: '#/settings/sessions', quiet }).catch(() => {});
 }
 export function startSession(ctx, user) {
   const token = A.createSession(user.id, ctx.ip, ctx.ua);
   ctx.setCookie(A.sessionCookie(token, config.sessionMaxDays * 86400));
   logEvent('login', { ip: ctx.ip, ua: ctx.ua, detail: user.role === 'guest' ? 'гость ' + user.username : null });
-  loginAlert('ok', ctx, user.role === 'guest' ? 'Гость: ' + user.username : '');
+  // свой вход — в историю тихо (ты и так здесь), вход гостя — владельцу обычным уведомлением
+  loginAlert('ok', ctx, user.role === 'guest' ? 'Гость: ' + user.username : '', user.role !== 'guest');
 }
 
 export { device };
@@ -120,7 +122,7 @@ export function registerApi(r) {
 
   r.post('/api/logout', (ctx) => {
     A.dropSession(ctx.user.id);
-    if (ctx.user.role !== 'guest') { disconnectAll(); killTerminals(); } // SFTP и терминалы владельца живут, только пока он внутри
+    if (ctx.user.role !== 'guest') { disconnectAll(); killTerminals(); killGui(); } // SFTP и терминалы владельца живут, только пока он внутри
     ctx.setCookie(A.sessionCookie('', 0));
     return { ok: true };
   });
@@ -159,7 +161,7 @@ export function registerApi(r) {
     db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(A.hashPassword(ctx.body.next), u.id);
     const n = db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(u.id, ctx.user.id).changes;
     logEvent('password-changed', { ip: ctx.ip, ua: ctx.ua });
-    notify('🔑 <b>Пароль Workspace изменён</b>' + (n ? '\nЗакрыто других сессий: ' + n : '')).catch(() => {});
+    notify('🔑 <b>Пароль Workspace изменён</b>' + (n ? '\nЗакрыто других сессий: ' + n : ''), { mod: 'security', level: 'warn', url: '#/settings/security' }).catch(() => {});
     return { ok: true, closed: n };
   });
   r.post('/api/me/recovery', (ctx) => {
@@ -194,7 +196,7 @@ export function registerApi(r) {
   r.post('/api/settings/telegram/test', async () => {
     if (!telegramReady()) fail(400, 'Сначала впиши TELEGRAM_BOT_TOKEN в конфиг сервера и перезапусти Workspace');
     if (!telegramChats().length) fail(400, 'Добавь хотя бы один chat ID');
-    const r2 = await notify('✅ <b>Workspace на связи</b>\nОповещения будут приходить сюда.');
+    const r2 = await notify('✅ <b>Workspace на связи</b>\nОповещения будут приходить сюда.', { app: false });
     if (!r2.sent) fail(502, 'Не отправилось: ' + (r2.errors || []).join('; ') + '. Напиши боту /start и проверь chat ID');
     return r2;
   });
