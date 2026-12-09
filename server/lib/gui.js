@@ -33,6 +33,19 @@ export function script(cmd, w, h) {
     '[ -S "$S" ] || { echo "WSGUI:xfail"; tail -n 5 "$D/x.log"; exit 1; }',
     'export DISPLAY=:$N',
     'command -v matchbox-window-manager >/dev/null 2>&1 && { matchbox-window-manager -use_titlebar no >/dev/null 2>&1 & }',
+    // звук: свой PulseAudio с виртуальной колонкой «ws» — программы играют в неё, а Workspace забирает звук
+    // с её монитора (parec) и отдаёт в браузер. От root PulseAudio не работает — тогда без звука
+    'if ! command -v pulseaudio >/dev/null 2>&1; then echo "WSGUI:noaudio:missing"',
+    'elif [ "$(id -u)" = 0 ]; then echo "WSGUI:noaudio:root"',
+    'else',
+    '  mkdir -p "$D/pulse" && chmod 700 "$D/pulse"',
+    '  pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=yes --log-target=stderr' +
+    ' --load="module-native-protocol-unix socket=$D/pulse/native auth-anonymous=1"' +
+    ' --load="module-null-sink sink_name=ws rate=48000 channels=2 sink_properties=device.description=Workspace"' +
+    ' --load="module-always-sink" >"$D/pulse.log" 2>&1 &',
+    '  i=0; while [ ! -S "$D/pulse/native" ] && [ $i -lt 40 ]; do sleep 0.1; i=$((i+1)); done',
+    '  if [ -S "$D/pulse/native" ]; then export PULSE_SERVER="unix:$D/pulse/native"; echo "WSGUI:audio:$D/pulse/native"; else echo "WSGUI:noaudio:fail"; fi',
+    'fi',
     'echo "WSGUI:ready:$S"',
     // своя шина сеанса: без неё Electron, flatpak и GTK-программы ругаются или висят
     'R=; command -v dbus-run-session >/dev/null 2>&1 && R="dbus-run-session --"',
@@ -66,7 +79,7 @@ export async function open(hostId, creds, trust, cmd, w, h) {
       const m = /WSGUI:(ready|missing|xfail):?(\S*)/.exec(s.out);
       if (!m) return;
       clearTimeout(t); stream.off('data', onData);
-      if (m[1] === 'ready') { s.sock = m[2]; resolve(); } else reject(Object.assign(new Error(m[1]), { what: m[2] }));
+      if (m[1] === 'ready') { s.sock = m[2]; s.audio = (/WSGUI:audio:(\S+)/.exec(s.out) || [])[1] || null; s.noaudio = (/WSGUI:noaudio:(\w+)/.exec(s.out) || [])[1] || null; resolve(); } else reject(Object.assign(new Error(m[1]), { what: m[2] }));
     };
     stream.on('data', onData);
     stream.on('close', () => { clearTimeout(t); reject(new Error('closed')); });
@@ -128,6 +141,32 @@ export function attach(id, ws) {
     });
   });
   return s;
+}
+
+/** звук программы: PCM 48 кГц, 16 бит, стерео — с монитора виртуальной колонки, пока браузер слушает.
+ * Свой канал SSH на каждого слушателя; закрыл (выключил звук, ушёл) — parec на сервере завершается. */
+export const AUDIO = { rate: 48000, channels: 2 };
+export function attachAudio(id, ws) {
+  const s = sessions.get(id);
+  if (!s || s.exited) { ws.json({ t: 'error', code: 'gone', msg: 'Программа уже закрыта' }); ws.close(4004, 'gone'); return; }
+  if (!s.audio) { ws.json({ t: 'noaudio', why: s.noaudio || 'missing' }); ws.close(1000, 'noaudio'); return; }
+  const cmd = `exec parec --server=${q('unix:' + s.audio)} -d ws.monitor --raw --format=s16le --rate=${AUDIO.rate} --channels=${AUDIO.channels} --latency-msec=30`;
+  s.conn.exec(cmd, (err, st) => {
+    if (err) { ws.json({ t: 'error', msg: 'Звук не включился: ' + err.message }); ws.close(4000, 'audio'); return; }
+    if (!ws.open) { st.close(); return; }
+    ws.json({ t: 'audio', ...AUDIO });
+    let rest = Buffer.alloc(0);
+    st.on('data', (d) => {
+      if (rest.length) { d = Buffer.concat([rest, d]); rest = Buffer.alloc(0); }
+      const n = d.length - (d.length % 4); // целые кадры: 2 канала × 2 байта
+      if (n < d.length) rest = Buffer.from(d.subarray(n));
+      // звук живой: если браузер не успевает забирать — лучше пропустить кусочек, чем копить задержку
+      if (n && ws.buffered < 256 << 10) ws.send(d.subarray(0, n));
+    });
+    st.stderr.on('data', () => {});
+    st.on('close', () => { if (ws.open) ws.close(1000, 'audio end'); });
+    ws.on('close', () => { try { st.close(); } catch { /* */ } });
+  });
 }
 
 export function kill(id) {

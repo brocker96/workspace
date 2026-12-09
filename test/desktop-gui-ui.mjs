@@ -125,6 +125,38 @@ try {
   ok(gone, 'закрыл окно (с подтверждением) — X-сервер на сервере погашен');
   ok((await api('GET', 'desktop/gui')).items.length === 0, 'и в списке программ пусто');
 
+  /* ---------- звук: программа пищит 440 Гц — играет в браузере, кнопка в заголовке выключает ---------- */
+  if (has('pulseaudio') && has('parec') && has('pacat')) {
+    const tone = `python3 -c 'import math,struct,sys;b=b"".join(struct.pack("<hh",v,v) for v in (int(8000*math.sin(i*2*math.pi*440/48000)) for i in range(4800)));[sys.stdout.buffer.write(b) for _ in iter(int,1)]' | pacat --raw --format=s16le --rate=48000 --channels=2`;
+    await page.evaluate((run) => W.desktop.openWin('gui', { run, title: 'Пищалка' }), tone);
+    const snd = page.locator('.dw[data-app="gui"]');
+    const sh2 = page.locator('.sheet', { hasText: 'Вход на' });
+    await sh2.waitFor();
+    await sh2.locator('.seg button', { hasText: 'SSH-ключ' }).click();
+    await sh2.locator('.f-key').fill(sshd.privateKey);
+    await sh2.locator('button.primary').click();
+    await snd.locator('.gv-st').waitFor({ state: 'hidden', timeout: 25000 });
+    await snd.locator('.gv-screen').click({ position: { x: 40, y: 40 } }); // действие человека — браузер разрешает звук
+    const peak = async () => { const a = (await page.evaluate(() => W.desktop.audio()))[0]; return a && a.stats ? a.stats.peak : 0; };
+    let p = 0; for (let i = 0; i < 60 && p < 0.2; i++) { await sleep(200); p = await peak(); }
+    const st = (await page.evaluate(() => W.desktop.audio()))[0];
+    ok(p > 0.2 && p < 0.3 && st.ctx === 'running', 'звук программы играет в браузере (громкость ' + p.toFixed(2) + ', запас ' + Math.round(st.stats.buffered) + ' мс)');
+    ok(st.stats.buffered < 400, 'задержка звука небольшая — меньше 400 мс');
+    const parec = () => { try { return execSync("pgrep -fc '[p]arec --server'", { shell: '/bin/sh' }).toString().trim() | 0; } catch { return 0; } };
+    ok(parec() === 1 && !(await snd.locator('.dw-snd').evaluate((e) => e.classList.contains('off'))), 'значок звука включён, на сервере один parec');
+    await snd.locator('.dw-snd').click();
+    let off = false; for (let i = 0; i < 40 && !off; i++) { await sleep(100); off = parec() === 0; }
+    const saved1 = await page.waitForFunction(() => JSON.parse(localStorage.getItem('ws:desk')).wins.find((w) => w.app === 'gui').params.mute === '1', null, { timeout: 3000 }).then(() => true, () => false);
+    ok(off && await snd.locator('.dw-snd').evaluate((e) => e.classList.contains('off')) && saved1,
+      'кнопка «Звук» — выключил: поток остановлен, выбор запомнен');
+    await snd.locator('.dw-snd').click();
+    p = 0; for (let i = 0; i < 60 && p < 0.2; i++) { await sleep(200); p = await peak(); }
+    ok(p > 0.2, 'включил обратно — снова играет');
+    await snd.locator('.dw-close').click();
+    await page.locator('.sheet', { hasText: 'Закрыть «Пищалка»' }).locator('button.danger, button.primary').last().click();
+    await snd.waitFor({ state: 'detached' });
+  } else console.log('# пропуск звука: нет pulseaudio/parec');
+
   /* ---------- программа, которая сразу вышла ---------- */
   await page.evaluate(() => W.desktop.openWin('gui', { run: 'echo нет дисплея >&2; exit 3', title: 'Сломанная' }));
   const bad = page.locator('.dw[data-app="gui"]');

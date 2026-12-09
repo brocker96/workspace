@@ -29,9 +29,11 @@ export function registerDesktop(r) {
  * Ответ {t:'ready'}; браузер присылает {t:'go'} — дальше двоичные кадры RFB туда и обратно. */
 export function desktopUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname !== '/api/desktop/gui/ws') return rejectUpgrade(socket, 404, 'Not Found');
+  if (url.pathname !== '/api/desktop/gui/ws' && url.pathname !== '/api/desktop/gui/audio') return rejectUpgrade(socket, 404, 'Not Found');
   const ws = guardUpgrade(req, socket, head, null);
   if (!ws) return;
+  // звук программы — отдельный поток рядом с картинкой
+  if (url.pathname === '/api/desktop/gui/audio') { G.attachAudio(String(url.searchParams.get('id') || ''), ws); return; }
   const id = url.searchParams.get('id');
   if (id) {
     if (!G.attach(id, ws)) { ws.json({ t: 'error', code: 'gone', msg: 'Программа уже закрыта' }); ws.close(4004, 'gone'); }

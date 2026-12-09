@@ -57,7 +57,7 @@ export const FEATURED = [
   { pkg: 'sc-im', name: 'sc-im', run: 'sc-im', cat: 'Офис', d: 'Таблицы в терминале (как Excel, только с клавиатуры)' },
   { pkg: 'cmatrix', name: 'cmatrix', run: 'cmatrix', cat: 'Развлечения', d: 'Тот самый «дождь» из «Матрицы»' },
   // графика: программы с окнами рисуются на сервере (Xvnc) и показываются в окне рабочего стола
-  { pkg: 'tigervnc-standalone-server', pkgs: ['tigervnc-standalone-server', 'matchbox-window-manager', 'fonts-dejavu-core'], name: 'Графика: основа', cat: 'Графика', base: true, d: 'Нужна для программ с окнами: экран в памяти сервера (Xvnc) и оконный менеджер. Ставится один раз' },
+  { pkg: 'tigervnc-standalone-server', pkgs: ['tigervnc-standalone-server', 'matchbox-window-manager', 'fonts-dejavu-core', 'pulseaudio', 'pulseaudio-utils'], name: 'Графика: основа', cat: 'Графика', base: true, d: 'Нужна для программ с окнами: экран в памяти сервера (Xvnc), оконный менеджер и звук (PulseAudio). Ставится один раз' },
   { pkg: 'mousepad', name: 'Mousepad', run: 'mousepad', gui: true, cat: 'Графика', d: 'Простой текстовый редактор с окнами и вкладками' },
   { pkg: 'galculator', name: 'Калькулятор', run: 'galculator', gui: true, cat: 'Графика', d: 'Обычный и инженерный калькулятор' },
   { pkg: 'thunar', name: 'Thunar', run: 'thunar', gui: true, cat: 'Графика', d: 'Файловый менеджер с окнами: мышкой, перетаскиванием' },
@@ -209,8 +209,9 @@ export async function show(pkg) {
     depends: (f.Depends || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean).slice(0, 40), installed: inst.get(pkg) || null, protected: PROTECTED.test(pkg), run: runOf.has(pkg) ? runOf.get(pkg).run || null : null, gui: !!(runOf.get(pkg) || {}).gui, src: (runOf.get(pkg) || {}).src || 'apt' };
 }
 export async function featured() {
-  const [inst, finst] = await Promise.all([installed(FEATURED.filter((f) => !f.pkg.startsWith('flathub:')).map((f) => f.pkg)), flatInstalled()]);
-  return { items: FEATURED.map((f) => ({ ...f, installed: (f.src === 'flathub' ? finst : inst).get(f.pkg) || null })) };
+  const [inst, finst] = await Promise.all([installed([...new Set(FEATURED.filter((f) => !f.pkg.startsWith('flathub:')).flatMap((f) => f.pkgs || [f.pkg]))]), flatInstalled()]);
+  // «основа» считается установленной, только когда есть всё (на старых серверах — без звука: предложим доставить)
+  return { items: FEATURED.map((f) => ({ ...f, installed: (f.pkgs && !f.pkgs.every((p) => inst.has(p))) ? null : (f.src === 'flathub' ? finst : inst).get(f.pkg) || null })) };
 }
 
 /* ---------- ярлыки программ (.desktop) ---------- */

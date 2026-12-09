@@ -3179,3 +3179,6 @@ body.desk-on #app, body.desk-on > .backdrop { visibility: hidden; }
 .ds-gnote { margin: 0 8px 6px; font-size: 12.5px; color: var(--muted); }
 img.ds-ic.img { padding: 3px; object-fit: contain; background: rgba(255, 255, 255, .04); }
 .badge.ds-src { background: rgba(125, 211, 252, .1); color: #7dd3fc; border-color: rgba(125, 211, 252, .25); }
+.dw-snd.off { color: var(--faint); }
+.dw-snd.wait { color: #fbbf24; animation: sndWait 1.2s ease-in-out infinite; }
+@keyframes sndWait { 50% { opacity: .45; } }

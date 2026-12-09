@@ -82,14 +82,15 @@
     const titleEl = h('span.dw-title.ellipsis', win.title);
     const icEl = h('span.dw-ic', icon(meta.icon));
     const btn = (ic, label, fn, cls = '') => h('button.dw-btn' + cls, { type: 'button', 'aria-label': label, title: label, onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic));
-    const bar = h('div.dw-bar', icEl, titleEl,
+    const sndBtn = app === 'gui' ? btn(params.mute === '1' ? 'volumeX' : 'volume', 'Звук', () => guiMute(win), '.dw-snd') : null;
+    const bar = h('div.dw-bar', icEl, titleEl, sndBtn,
       btn('down', 'Свернуть (Alt+M)', () => minimize(win)),
       btn('square', 'Развернуть (Alt+↑)', () => toggleMax(win)),
       btn('x', 'Закрыть (Alt+W)', () => closeWin(win), '.dw-close'));
     const body = h('div.dw-body');
     const el = h('section.dw', { role: 'dialog', 'aria-label': win.title, dataset: { id: win.id, app } }, bar, body,
       ...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => h('i.dw-rs.dw-' + d, { dataset: { d } })));
-    Object.assign(win, { el, body, titleEl, icEl });
+    Object.assign(win, { el, body, titleEl, icEl, sndBtn });
     D.wins.push(win);
     D.area.append(el);
     // содержимое
@@ -465,10 +466,83 @@
     ws.send(JSON.stringify({ t: 'go' }));
     g.rfb = rfb;
     rfb.scaleViewport = false; rfb.resizeSession = true; rfb.clipViewport = false; rfb.background = '#0a0a0b';
-    rfb.addEventListener('connect', () => { g.live = true; g.tries = 0; guiStatus(win, ''); if (D.focus === win) rfb.focus(); });
-    rfb.addEventListener('disconnect', () => { g.rfb = null; g.live = false; if (!g.ended && win.gui) guiRetry(win); });
+    rfb.addEventListener('connect', () => { g.live = true; g.tries = 0; guiStatus(win, ''); if (D.focus === win) rfb.focus(); guiAudio(win); });
+    rfb.addEventListener('disconnect', () => { g.rfb = null; g.live = false; guiAudioStop(win); if (!g.ended && win.gui) guiRetry(win); });
     // буфер обмена: скопировал в программе — лежит и в твоём буфере
     rfb.addEventListener('clipboard', (e) => { g.clip = e.detail.text; if (navigator.clipboard) navigator.clipboard.writeText(e.detail.text).catch(() => {}); });
+  }
+  /* ---------- звук программы ----------
+   * Сервер присылает PCM (48 кГц, 16 бит, стерео) отдельным WebSocket; играет AudioWorklet (web/js/gui-audio.js).
+   * Один AudioContext на все окна; браузер включает звук только после действия человека — первый клик или клавиша. */
+  const SND = { ctx: null, ready: null };
+  function audioCtx() {
+    if (SND.ready) return SND.ready;
+    SND.ready = (async () => {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC || !window.AudioWorkletNode) throw new Error('Браузер не умеет играть звук отсюда');
+      const ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
+      await ctx.audioWorklet.addModule('/js/gui-audio.js?v=45');
+      SND.ctx = ctx;
+      const wake = () => { if (ctx.state !== 'running') ctx.resume().then(paintSnd).catch(() => {}); };
+      for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, true);
+      ctx.addEventListener('statechange', paintSnd);
+      return ctx;
+    })();
+    SND.ready.catch(() => { SND.ready = null; });
+    return SND.ready;
+  }
+  /** значок звука: выключен, ждёт клика (браузер не дал играть), играет, нет звука на сервере */
+  function paintSnd() {
+    for (const win of D.wins) {
+      const b = win.sndBtn, g = win.gui; if (!b) continue;
+      const muted = win.params.mute === '1', a = g && g.audio;
+      const why = g && g.noaudio;
+      b.replaceChildren(icon(muted || why ? 'volumeX' : 'volume'));
+      const wait = !muted && !why && a && SND.ctx && SND.ctx.state !== 'running';
+      b.classList.toggle('wait', !!wait);
+      b.classList.toggle('off', !!(muted || why));
+      b.title = muted ? 'Звук выключен — включить' : why ? (why === 'root' ? 'Без звука: программа работает от root. Обнови Workspace (install.sh заведёт пользователя wsdesk)' : why === 'missing' ? 'Без звука: на сервере нет PulseAudio — в «Магазине» нажми «Включить графику»' : 'Без звука: PulseAudio не запустился')
+        : wait ? 'Нажми в окно — браузер включит звук' : 'Звук включён — выключить';
+      b.setAttribute('aria-label', b.title);
+    }
+  }
+  function guiMute(win) {
+    if (win.params.mute === '1') { delete win.params.mute; save(); if (win.gui && win.gui.live) guiAudio(win); else paintSnd(); audioCtx().then((c) => c.resume()).catch(() => {}); }
+    else { win.params.mute = '1'; save(); guiAudioStop(win); paintSnd(); }
+  }
+  async function guiAudio(win) {
+    const g = win.gui; if (!g || !win.params.gid || win.params.mute === '1' || g.audio) { paintSnd(); return; }
+    const a = g.audio = { ws: null, node: null, stats: null, stop: false };
+    let ctx;
+    try { ctx = await audioCtx(); } catch (e) { g.audio = null; g.noaudio = 'browser'; paintSnd(); return; }
+    if (a.stop) return;
+    const ws = a.ws = new WebSocket(guiUrl('').replace('/gui/ws', '/gui/audio') + '?id=' + encodeURIComponent(win.params.gid));
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') { if (a.node) a.node.port.postMessage(e.data, [e.data]); return; }
+      const m = JSON.parse(e.data);
+      if (m.t === 'audio') {
+        g.noaudio = null;
+        a.node = new AudioWorkletNode(ctx, 'ws-pcm', { numberOfInputs: 0, outputChannelCount: [2] });
+        a.node.port.onmessage = (ev) => { a.stats = ev.data; };
+        a.node.connect(ctx.destination);
+        paintSnd();
+      } else if (m.t === 'noaudio') { g.noaudio = m.why || 'missing'; paintSnd(); }
+    };
+    ws.onclose = () => {
+      if (a.node) { try { a.node.disconnect(); } catch { /* */ } a.node = null; }
+      if (g.audio === a) g.audio = null;
+      // оборвалось само, программа жива — через пару секунд снова
+      if (!a.stop && !g.noaudio && win.gui === g && g.live) setTimeout(() => { if (win.gui === g && g.live && !g.audio) guiAudio(win); }, 2000);
+      paintSnd();
+    };
+    paintSnd();
+  }
+  function guiAudioStop(win) {
+    const g = win.gui; const a = g && g.audio; if (!a) return;
+    a.stop = true; g.audio = null;
+    try { a.ws && a.ws.close(); } catch { /* */ }
+    if (a.node) { try { a.node.disconnect(); } catch { /* */ } a.node = null; }
   }
   /** вставить в программу то, что сейчас в буфере компьютера (если браузер разрешит прочитать) */
   async function guiPaste(win) {
@@ -484,7 +558,7 @@
   }
   function guiEnded(win, m) {
     const g = win.gui; if (!g) return;
-    g.ended = true; g.live = false; clearTimeout(g.timer);
+    g.ended = true; g.live = false; clearTimeout(g.timer); guiAudioStop(win);
     if (g.rfb) { try { g.rfb.disconnect(); } catch { /* */ } g.rfb = null; }
     delete win.params.gid; save();
     const out = m && m.out ? m.out.trim() : '';
@@ -494,7 +568,7 @@
   }
   function guiStop(win) {
     const g = win.gui; if (!g) return;
-    g.ended = true; clearTimeout(g.timer);
+    g.ended = true; clearTimeout(g.timer); guiAudioStop(win);
     if (g.rfb) { try { g.rfb.disconnect(); } catch { /* */ } }
     if (g.ws) { try { g.ws.close(); } catch { /* */ } }
     if (win.params.gid) api.del('desktop/gui/' + win.params.gid).catch(() => {});
@@ -746,7 +820,7 @@
     for (const s of Array.isArray(st.wins) ? st.wins.slice(0, 30) : []) {
       if (!s || typeof s.app !== 'string' || !(s.app === 'term' || s.app === 'gui' || s.app === 'store' || s.app === 'look' || (s.app.startsWith('m:') && W.mod(s.app.slice(2))))) continue;
       const p = s.params && typeof s.params === 'object' ? s.params : {};
-      const params = {}; for (const k of ['sid', 'gid', 'host', 'run', 'title']) if (typeof p[k] === 'string') params[k] = p[k].slice(0, 500);
+      const params = {}; for (const k of ['sid', 'gid', 'host', 'run', 'title', 'mute']) if (typeof p[k] === 'string') params[k] = p[k].slice(0, 500);
       const pick = { id: String(s.id || uid()), hash: typeof s.hash === 'string' && s.hash.startsWith('#/') && !s.hash.startsWith('#/desktop') ? s.hash : null, title: String(s.title || '').slice(0, 200) || appMeta(s.app, params).title,
         ws: [1, 2, 3, 4].includes(s.ws) ? s.ws : 1, min: !!s.min, max: !!s.max, snap: s.snap === 'l' || s.snap === 'r' ? s.snap : null, z: +s.z || 0 };
       for (const k of ['x', 'y', 'w', 'h']) if (Number.isFinite(s[k])) pick[k] = s[k];
@@ -760,6 +834,8 @@
   }
 
   W.desktop = {
+    /** звук окон-программ: как играет (для проверки и отладки) */
+    audio: () => D.wins.filter((w) => w.app === 'gui').map((w) => ({ id: w.id, title: w.title, mute: w.params.mute === '1', noaudio: (w.gui && w.gui.noaudio) || null, ctx: SND.ctx ? SND.ctx.state : null, stats: (w.gui && w.gui.audio && w.gui.audio.stats) || null })),
     open() {
       if (!W.user || W.isGuest()) { location.hash = '#/'; return; }
       if (!D.el) build();

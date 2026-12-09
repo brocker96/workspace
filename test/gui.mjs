@@ -34,9 +34,9 @@ function client() {
   return c;
 }
 /* маленький WebSocket-клиент (маскирует кадры, как браузер) */
-function wsConnect(q, cookie) {
+function wsConnect(q, cookie, p = '/api/desktop/gui/ws') {
   return new Promise((resolve) => {
-    const req = http.request(BASE + '/api/desktop/gui/ws' + q, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': crypto.randomBytes(16).toString('base64'), origin: BASE, cookie } });
+    const req = http.request(BASE + p + q, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': crypto.randomBytes(16).toString('base64'), origin: BASE, cookie } });
     req.on('response', (res) => resolve({ status: res.statusCode }));
     req.on('upgrade', (res, sock, head) => {
       const c = { status: 101, msgs: [], bin: Buffer.alloc(0), closed: false };
@@ -131,6 +131,33 @@ try {
   ok(m && m.code === 3 && /нет такого файла/.test(m.out), 'программа сразу закрылась — код и её последние слова');
   for (let i = 0; i < 30 && xvnc() !== before; i++) await sleep(100);
   ok(xvnc() === before, 'и X-сервер за ней тоже');
+
+  /* ---------- звук: программа играет 440 Гц — в канал звука приходит PCM ---------- */
+  if (has('pulseaudio') && has('parec') && has('pacat')) {
+    const tone = `python3 -c 'import math,struct,sys;b=b"".join(struct.pack("<hh",v,v) for v in (int(8000*math.sin(i*2*math.pi*440/48000)) for i in range(4800)));[sys.stdout.buffer.write(b) for _ in iter(int,1)]' | pacat --raw --format=s16le --rate=48000 --channels=2`;
+    c = await wsConnect('', own.cookie);
+    c.json({ t: 'open', host: host.id, privateKey: sshd.privateKey, trust, cmd: tone, w: 640, h: 480 });
+    m = await c.wait((x) => x.msgs.find((y) => y.t === 'ready' || y.t === 'error' || y.t === 'exit'), 25000);
+    ok(m && m.t === 'ready', 'программа со звуком запущена');
+    const a = await wsConnect('?id=' + encodeURIComponent(m.id), own.cookie, '/api/desktop/gui/audio');
+    const am = await a.wait((x) => x.msgs[0]);
+    ok(am && am.t === 'audio' && am.rate === 48000 && am.channels === 2, 'канал звука: 48 кГц, стерео');
+    await a.wait((x) => x.bin.length >= 48000 * 4, 15000);
+    const pcm = new Int16Array(a.bin.buffer.slice(a.bin.byteOffset, a.bin.byteOffset + (a.bin.length & ~3)));
+    let peak = 0, cross = 0; for (let i = 0; i < pcm.length; i += 2) { peak = Math.max(peak, Math.abs(pcm[i])); if (i && (pcm[i - 2] < 0) !== (pcm[i] < 0)) cross++; }
+    const hz = cross / 2 / (pcm.length / 2 / 48000);
+    ok(a.bin.length >= 48000 * 4 && peak > 6000 && peak < 9000 && Math.abs(hz - 440) < 40, 'звук дошёл: громкость ' + peak + ', частота ≈ ' + Math.round(hz) + ' Гц');
+    const parec = () => { try { return execSync("pgrep -fc '[p]arec --server'", { shell: '/bin/sh' }).toString().trim() | 0; } catch { return 0; } };
+    ok(parec() === 1, 'на сервере один parec на слушателя');
+    a.close();
+    let off = false; for (let i = 0; i < 40 && !off; i++) { await sleep(100); off = parec() === 0; }
+    ok(off, 'выключил звук — parec на сервере завершился (трафика нет)');
+    const bad = await wsConnect('?id=nope', own.cookie, '/api/desktop/gui/audio');
+    ok((await bad.wait((x) => x.msgs[0])).code === 'gone', 'звук чужой или закрытой программы — нет');
+    ok((await own.api('DELETE', 'desktop/gui/' + m.id)).ok, 'закрыл программу со звуком');
+    let quiet = false; for (let i = 0; i < 50 && !quiet; i++) { await sleep(100); quiet = !/pulseaudio -n/.test(execSync('ps -eo args', { shell: '/bin/sh' }).toString()); }
+    ok(quiet, 'и её PulseAudio погашен');
+  } else console.log('# пропуск звука: нет pulseaudio/parec');
 
   c = await wsConnect('', own.cookie);
   c.json({ t: 'open', host: host.id, privateKey: sshd.privateKey, trust, cmd: 'a\nb', w: 640, h: 480 });
