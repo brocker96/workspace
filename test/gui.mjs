@@ -101,6 +101,11 @@ try {
   ok(r && r.ver === 'RFB 003.008\n' && r.types.includes(1) && r.res === 0, 'RFB через туннель: версия, вход без пароля (сокет 0600 у самого пользователя)');
   ok(r.w === 900 && r.h === 600 && /Workspace/.test(r.name), 'экран нужного размера: 900×600, «Workspace»');
   ok(xvnc() === before + 1, 'на сервере поднят один Xvnc');
+  { let wsdesk = false; try { execSync('id wsdesk', { stdio: 'ignore' }); wsdesk = true; } catch { /* */ }
+    if (wsdesk) {
+      const who = execSync("ps -eo user:20,args | grep -E 'Xvnc :4[0-9]|xclock' | grep -vE 'grep|runuser|sh -c' | awk '{print $1}' | sort -u", { shell: '/bin/sh' }).toString().trim();
+      ok(who === 'wsdesk', 'зашли под root — X-сервер и программа работают от пользователя wsdesk (' + who.replace(/\n/g, ',') + ')');
+    } else console.log('# пропуск: нет пользователя wsdesk'); }
   ok(!/:59\d\d|:6\d\d\d/.test(execSync('ss -ltn 2>/dev/null || true', { shell: '/bin/sh' }).toString().split('\n').filter((l) => /Xvnc/.test(l)).join()), 'Xvnc не слушает TCP-порты');
   const list = await own.api('GET', 'desktop/gui');
   ok(list.novnc === true && list.items.length === 1 && list.items[0].attached, 'список программ; noVNC есть');

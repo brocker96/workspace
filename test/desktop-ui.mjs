@@ -35,14 +35,20 @@ json.dump(dict(st, state='done', code=0, finished=int(time.time()*1000)), open(s
 PY
 `, { mode: 0o755 });
 
+fs.writeFileSync(path.join(BIN, 'flatpak'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+const FH_PORT = 9364;
+const fh = (await import('node:http')).createServer((q, res) => { q.resume(); q.on('end', () => {
+  res.writeHead(q.url === '/search' ? 200 : 404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(q.url === '/search' ? { hits: [{ app_id: 'com.valvesoftware.Steam', name: 'Steam', summary: 'Launcher for the Steam software distribution service', type: 'desktop-application', developer_name: 'Valve' }] } : {}));
+}); }).listen(FH_PORT, '127.0.0.1');
 let log = '', browser = null;
 const sshSrv = await startSftp({ root: REMOTE, port: SSH_PORT, password: 'shell-pass', hostKey: makeKeys().host.private });
 const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server/index.js')], {
   env: { ...process.env, WS_DATA_DIR: DATA, WS_PORT: String(PORT), WS_CONFIG: '/nonexistent', TELEGRAM_BOT_TOKEN: '', WS_RUNNER_SOCKET: '',
-    WS_APT_CACHE: path.join(BIN, 'apt-cache'), WS_APT_SYNC: path.join(BIN, 'apt-sync'), WS_APP_DIRS: '/nonexistent' },
+    WS_APT_CACHE: path.join(BIN, 'apt-cache'), WS_APT_SYNC: path.join(BIN, 'apt-sync'), WS_APP_DIRS: '/nonexistent', WS_FLATHUB_API: 'http://127.0.0.1:' + FH_PORT, WS_FLATPAK: path.join(BIN, 'flatpak') },
   stdio: ['ignore', 'pipe', 'pipe'] });
 srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
-async function done(c) { if (browser) await browser.close().catch(() => {}); srv.kill(); sshSrv.close(); await sleep(600); for (const d of [DATA, REMOTE]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }); if (c) console.error(log.slice(-2000)); process.exit(c); }
+async function done(c) { fh.close(); if (browser) await browser.close().catch(() => {}); srv.kill(); sshSrv.close(); await sleep(600); for (const d of [DATA, REMOTE]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }); if (c) console.error(log.slice(-2000)); process.exit(c); }
 for (let i = 0; i < 80 && !/слушает http/.test(log); i++) await sleep(100);
 const { hotp } = await import(path.join(ROOT, 'server/lib/auth.js'));
 const step = () => Math.floor(Date.now() / 30000);
@@ -141,7 +147,9 @@ try {
   await store.locator('.ds-in').fill('htop');
   await store.locator('.ds-search button').click();
   await store.locator('.ds-item', { hasText: 'htop-extra' }).waitFor();
-  await store.locator('.ds-item').first().locator('button', { hasText: 'Установить' }).click();
+  ok(await store.locator('.ds-cat', { hasText: 'Flathub' }).isVisible() && await store.locator('.ds-item', { hasText: 'Steam' }).locator('.ds-src', { hasText: 'Flathub' }).isVisible() && await store.locator('.ds-cat', { hasText: 'apt' }).isVisible(),
+    'поиск: Flathub (Steam) и apt — двумя группами');
+  await store.locator('.ds-item:has(b:text-is("htop"))').locator('button', { hasText: 'Установить' }).click();
   const sheet = page.locator('.sheet', { hasText: 'Код 2FA' });
   await sheet.waitFor();
   ok(/Установить: htop/.test(await sheet.textContent()), 'установка спрашивает код 2FA');
@@ -154,7 +162,7 @@ try {
   await store.locator('.ds-job.ok').waitFor({ timeout: 8000 });
   ok(/Готово ✓/.test(await store.locator('.ds-log').textContent()) && await page.locator('.db-job').isHidden(), 'установка закончилась');
   // второй раз — без кода
-  await store.locator('button', { hasText: 'Обновить списки' }).click();
+  await store.locator('button', { hasText: 'Обновить всё' }).click();
   await store.locator('.ds-job.run, .ds-job.ok').first().waitFor();
   ok(await page.locator('.sheet', { hasText: 'Код 2FA' }).count() === 0, 'в течение 10 минут — без нового кода');
   await store.locator('.ds-job.ok').waitFor({ timeout: 8000 });

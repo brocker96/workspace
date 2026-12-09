@@ -37,6 +37,21 @@ open(sys.argv[3], 'a').write('Ошибка\\n' if fail else 'Готово ✓\\n
 json.dump(dict(st, state='error' if fail else 'done', code=100 if fail else 0, finished=int(time.time()*1000)), open(sys.argv[2], 'w'))
 PY
 `, { mode: 0o755 });
+// Flathub: свой сервер вместо flathub.org; flatpak — список установленного
+fs.writeFileSync(path.join(BIN, 'flatpak'), '#!/bin/sh\n[ "$1" = list ] && printf "com.valvesoftware.Steam\\t1.0.0.87\\n"\nexit 0\n', { mode: 0o755 });
+const FH_PORT = 9363, fhSeen = [];
+const fh = (await import('node:http')).createServer((q, res) => {
+  let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => {
+    fhSeen.push(q.method + ' ' + q.url + ' ' + b);
+    const send = (o, c = 200) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (q.url === '/search') return send({ hits: [
+      { app_id: 'com.valvesoftware.Steam', name: 'Steam', summary: 'Launcher for Steam', type: 'desktop-application', icon: 'https://dl.flathub.org/media/com/valvesoftware/Steam/abc/icons/128x128/com.valvesoftware.Steam.png', developer_name: 'Valve', installs_last_month: 88000 },
+      { app_id: 'org.evil.App;rm', name: 'Evil', type: 'desktop-application' }, { app_id: 'org.freedesktop.Platform', name: 'Runtime', type: 'runtime' },
+      { app_id: 'com.jetbrains.IntelliJ-IDEA-Community', name: 'IntelliJ IDEA', summary: 'IDE', type: 'desktop-application', icon: 'https://evil.example/x.png' }] });
+    if (q.url === '/appstream/com.valvesoftware.Steam') return send({ name: 'Steam', summary: 'Launcher', description: '<p>Steam is <b>great</b></p><ul><li>games</li></ul>', developer_name: 'Valve', project_license: 'proprietary', urls: { homepage: 'https://store.steampowered.com/' }, releases: [{ version: '1.0.0.87' }], categories: ['Game'] });
+    send({ error: 'not found' }, 404);
+  });
+}).listen(FH_PORT, '127.0.0.1');
 fs.writeFileSync(path.join(APPS, 'htop.desktop'), '[Desktop Entry]\nType=Application\nName=Htop\nName[ru]=Монитор htop\nComment=Process viewer\nExec=htop %F\nTerminal=true\nCategories=System;Monitor;\nIcon=htop\n\n[Desktop Action New]\nName=Other\nExec=evil\n');
 fs.writeFileSync(path.join(APPS, 'gimp.desktop'), '[Desktop Entry]\nType=Application\nName=GIMP\nExec=gimp-2.10 %U\nTerminal=false\n');
 fs.writeFileSync(path.join(APPS, 'hidden.desktop'), '[Desktop Entry]\nType=Application\nName=Hidden\nExec=x\nNoDisplay=true\n');
@@ -45,10 +60,10 @@ fs.writeFileSync(path.join(APPS, 'link.desktop'), '[Desktop Entry]\nType=Link\nN
 let log = '';
 const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server/index.js')], {
   env: { ...process.env, WS_DATA_DIR: DATA, WS_PORT: String(PORT), WS_CONFIG: '/nonexistent', TELEGRAM_BOT_TOKEN: '', WS_RUNNER_SOCKET: '',
-    WS_APT_CACHE: path.join(BIN, 'apt-cache'), WS_APT_SYNC: path.join(BIN, 'apt-sync'), WS_APP_DIRS: APPS + ':/nonexistent' },
+    WS_APT_CACHE: path.join(BIN, 'apt-cache'), WS_APT_SYNC: path.join(BIN, 'apt-sync'), WS_APP_DIRS: APPS + ':/nonexistent', WS_FLATHUB_API: 'http://127.0.0.1:' + FH_PORT, WS_FLATPAK: path.join(BIN, 'flatpak') },
   stdio: ['ignore', 'pipe', 'pipe'] });
 srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
-async function done(c) { srv.kill(); await sleep(400); fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 5 }); if (c) console.error(log.slice(-2000)); process.exit(c); }
+async function done(c) { fh.close(); srv.kill(); await sleep(400); fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 5 }); if (c) console.error(log.slice(-2000)); process.exit(c); }
 for (let i = 0; i < 80 && !/слушает http/.test(log); i++) await sleep(100);
 const { hotp } = await import(path.join(ROOT, 'server/lib/auth.js'));
 const step = () => Math.floor(Date.now() / 30000);
@@ -75,8 +90,20 @@ try {
 
   /* ---------- поиск и сведения ---------- */
   r = await own.api('GET', 'desktop/apt/search?q=htop');
+  const fl = r.items.filter((x) => x.src === 'flathub');
+  ok(r.flathub === true && fl.length === 2 && fl[0].pkg === 'flathub:com.valvesoftware.Steam' && fl[0].installed === '1.0.0.87' && fl[0].run === 'flatpak run com.valvesoftware.Steam' && fl[0].gui,
+    'поиск и во Flathub: программы с окнами, установленное отмечено, кривые id и среды выполнения отброшены');
+  ok(/^\/api\/desktop\/icon\?u=https%3A%2F%2Fdl\.flathub\.org%2Fmedia%2F/.test(fl[0].icon) && fl[1].icon === null, 'иконки — только с dl.flathub.org и через свой сервер');
+  ok(fhSeen.some((x) => x.startsWith('POST /search') && /"query":"htop"/.test(x)), 'Flathub получил запрос');
+  r.items = r.items.filter((x) => x.src !== 'flathub');
   ok(r.items[0].pkg === 'htop' && r.items.length === 3 && !r.items.some((x) => / /.test(x.pkg)) && r.items[0].featured, 'поиск: точное имя первым, кривые строки отброшены, «проверенная» отмечена');
   ok((await own.api('GET', 'desktop/apt/search?q=' + encodeURIComponent('a;rm -rf /')))._status === 400 && (await own.api('GET', 'desktop/apt/search?q=-o'))._status === 400, 'запрос с ; и короткий флаг — отказ');
+  r = await own.api('GET', 'desktop/apt/show?pkg=' + encodeURIComponent('flathub:com.valvesoftware.Steam'));
+  ok(r.src === 'flathub' && r.version === '1.0.0.87' && r.dev === 'Valve' && r.installed && /Steam is great\n• games/.test(r.description) && !/</.test(r.description), 'сведения из Flathub: версия, автор, описание без HTML');
+  ok((await own.api('GET', 'desktop/apt/show?pkg=' + encodeURIComponent('flathub:org.nope.App')))._status === 404, 'нет во Flathub — 404');
+  ok((await own.api('GET', 'desktop/icon?u=' + encodeURIComponent('https://evil.example/a.png')))._status === 400 && (await own.api('GET', 'desktop/icon?u=' + encodeURIComponent('https://dl.flathub.org/media/../../etc.png')))._status === 400, 'иконки: чужой сайт и .. — отказ');
+  r = await own.api('GET', 'desktop/apt/featured');
+  ok(r.items.find((x) => x.pkg === 'flathub:com.valvesoftware.Steam').installed === '1.0.0.87' && r.items.find((x) => x.pkg === 'firefox').src === 'Mozilla' && r.items.filter((x) => x.src === 'flathub' && x.cat === 'IDE и разработка').length >= 5, 'витрина: Steam из Flathub отмечен установленным, Firefox от Mozilla, IDE');
   ok(/--names-only -- htop/.test(fs.readFileSync(path.join(DATA, 'apt-cache.args'), 'utf8')), 'apt-cache получает запрос после --');
   r = await own.api('GET', 'desktop/apt/show?pkg=htop');
   ok(r.version === '3.3.0-4' && r.size === 434 * 1024 && r.summary === 'interactive processes viewer' && /ncursed/.test(r.description) && r.depends.join() === 'libc6,libncursesw6' && r.run === 'htop', 'сведения: версия, размер, описание, зависимости, команда запуска');
@@ -97,6 +124,7 @@ try {
   ok(r._status === 403 && /не подошёл/.test(r.error), 'неверный код — нельзя');
   ok((await own.api('POST', 'desktop/apt', { action: 'install', pkgs: ['htop; reboot'], code: hotp(secret, step() + 1) }))._status === 400, 'кривое имя пакета — 400 (код не потрачен)');
   ok((await own.api('POST', 'desktop/apt', { action: 'remove', pkgs: ['openssh-server'], code: hotp(secret, step() + 1) }))._status === 400 && (await own.api('POST', 'desktop/apt', { action: 'remove', pkgs: ['linux-image-6.8.0-31-generic'] }))._status === 400, 'удалить openssh-server или ядро — нельзя');
+  ok((await own.api('POST', 'desktop/apt', { action: 'install', pkgs: ['flathub:org.evil;rm'] }))._status === 400 && (await own.api('POST', 'desktop/apt', { action: 'install', pkgs: ['flathub:evil.app'] }))._status === 400, 'Flathub: кривой id — 400');
   ok((await own.api('POST', 'desktop/apt', { action: 'purge', pkgs: ['htop'] }))._status === 400 && (await own.api('POST', 'desktop/apt', { action: 'install', pkgs: Array.from({ length: 21 }, (_, i) => 'p' + i) }))._status === 400, 'неизвестное действие и больше 20 пакетов — нельзя');
   r = await own.api('POST', 'desktop/apt', { action: 'install', pkgs: ['htop', 'mc'], code: hotp(secret, step() + 1) });
   ok(r._status === 200 && r.id && r.sudo > 9 * 60e3, 'с кодом — заявка принята, дальше 10 минут без кода');
@@ -124,6 +152,10 @@ try {
   ok(r.items.some((n) => /broken-pkg/.test(n.title) && n.level === 'warn'), 'о неудаче — предупреждение');
   r = await own.api('POST', 'desktop/apt', { action: 'remove', pkgs: ['htop'] });
   ok(r._status === 200 && (await waitJob(own)).job.state === 'done', 'удалить обычную программу можно');
+  r = await own.api('POST', 'desktop/apt', { action: 'install', pkgs: ['flathub:com.valvesoftware.Steam'] });
+  ok(r._status === 200 && JSON.parse(fs.readFileSync(path.join(DATA, 'apt-request.json'), 'utf8')).pkgs.join() === 'flathub:com.valvesoftware.Steam' && (await waitJob(own)).job.state === 'done', 'Steam из Flathub: заявка для службы');
+  r = await own.api('POST', 'desktop/apt', { action: 'upgrade', pkgs: ['htop'] });
+  ok(r._status === 200 && JSON.parse(fs.readFileSync(path.join(DATA, 'apt-request.json'), 'utf8')).action === 'upgrade' && JSON.parse(fs.readFileSync(path.join(DATA, 'apt-request.json'), 'utf8')).pkgs.length === 0 && (await waitJob(own)).job.state === 'done', '«Обновить всё» — без списка пакетов');
 
   /* ---------- разблокировка экрана ---------- */
   ok((await own.api('POST', 'desktop/unlock', { password: 'wrong' }))._status === 403 && (await own.api('POST', 'desktop/unlock', { password: 'correct horse battery' })).ok, 'экран: чужой пароль — нет, свой — да');

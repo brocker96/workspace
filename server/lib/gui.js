@@ -14,10 +14,16 @@ const clamp = (v, a, b, d) => { v = Math.floor(+v); return Number.isFinite(v) ? 
 const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
 /** скрипт на сервере: свободный дисплей, Xvnc на сокете, оконный менеджер, программа; всё гасится вместе с сессией */
+/** Пользователь, от которого работают программы, если зашли по SSH под root: браузеры, Electron (Discord, VS Code),
+ * Steam и flatpak не любят root и без него отключают свою песочницу. Его заводит install.sh и служба установки. */
+export const DESK_USER = 'wsdesk';
 export function script(cmd, w, h) {
-  return [
+  const inner = [
+    'cd "$HOME" 2>/dev/null || cd /',
     'command -v Xvnc >/dev/null 2>&1 || { echo "WSGUI:missing:Xvnc"; exit 127; }',
     'D=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/wsgui.XXXXXX") || exit 1; chmod 700 "$D"; S="$D/vnc.sock"',
+    // своя папка выполнения (её ждут flatpak, dbus, Chrome) — сеанса входа у нас нет
+    '[ -n "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ] || { mkdir -p "$D/run" && chmod 700 "$D/run" && export XDG_RUNTIME_DIR="$D/run"; }',
     'N=40; while [ -e /tmp/.X11-unix/X$N ] || [ -e /tmp/.X$N-lock ]; do N=$((N+1)); done',
     'trap \'trap - EXIT; kill 0 2>/dev/null; rm -rf "$D"\' EXIT HUP INT TERM',
     // сторож: канал SSH закрылся (окно закрыли, связь оборвалась) — гасим всю группу: X-сервер, программу, менеджер окон
@@ -28,9 +34,14 @@ export function script(cmd, w, h) {
     'export DISPLAY=:$N',
     'command -v matchbox-window-manager >/dev/null 2>&1 && { matchbox-window-manager -use_titlebar no >/dev/null 2>&1 & }',
     'echo "WSGUI:ready:$S"',
-    `sh -c ${q(cmd)} </dev/null 2>&1; echo "WSGUI:exit:$?"`,
+    // своя шина сеанса: без неё Electron, flatpak и GTK-программы ругаются или висят
+    'R=; command -v dbus-run-session >/dev/null 2>&1 && R="dbus-run-session --"',
+    `$R sh -c ${q(cmd)} </dev/null 2>&1; echo "WSGUI:exit:$?"`,
     'sleep 0.3',
   ].join('\n');
+  // зашли под root и есть пользователь рабочего стола — всё (X-сервер тоже) работает от него. Сокет X-сервера — его,
+  // 0600; root-процесс sshd по-прежнему открывает его для туннеля
+  return `if [ "$(id -u)" = 0 ] && id ${DESK_USER} >/dev/null 2>&1; then exec runuser -u ${DESK_USER} -- env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games HOME="$(getent passwd ${DESK_USER} | cut -d: -f6)" USER=${DESK_USER} LOGNAME=${DESK_USER} SHELL=/bin/bash LANG="\${LANG:-C.UTF-8}" sh -c ${q(inner)}; fi\n` + inner;
 }
 
 export function list() {

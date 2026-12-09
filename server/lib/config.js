@@ -82,8 +82,10 @@ export const config = {
   // рабочий стол: установка программ через apt — root-служба workspace-apt; WS_APT_SYNC — команда для тестов и разработки
   aptSync: get('WS_APT_SYNC', ''),
   aptCache: get('WS_APT_CACHE', 'apt-cache'),
+  flathubApi: get('WS_FLATHUB_API', 'https://flathub.org/api/v2'),
+  flatpak: get('WS_FLATPAK', 'flatpak'),
   novncDir: get('WS_NOVNC_DIR', '/usr/share/novnc'), // noVNC рисует графические программы в окне
-  appDirs: get('WS_APP_DIRS', '/usr/share/applications:/usr/local/share/applications'),
+  appDirs: get('WS_APP_DIRS', '/usr/share/applications:/usr/local/share/applications:/var/lib/flatpak/exports/share/applications'),
   // где на VPN-узлах лежит агент Workspace (deploy/vpn-node.sh)
   vpnNodeAgent: get('WS_VPN_NODE_AGENT', '/usr/local/sbin/workspace-vpn-node'),
 };

@@ -505,15 +505,15 @@
   function storeView(win) {
     const S = { win, q: '', view: 'featured', featured: null, results: null, busyPkg: null };
     D.store = S;
-    const inp = h('input.input.ds-in', { placeholder: 'Найти в apt: htop, ffmpeg, neovim…', autocomplete: 'off', spellcheck: 'false' });
+    const inp = h('input.input.ds-in', { placeholder: 'Что угодно: steam, intellij, obs, htop…', autocomplete: 'off', spellcheck: 'false' });
     const list = h('div.ds-list');
     const jobBox = h('div.ds-job', { hidden: true });
     const note = h('div.ds-note', { hidden: D.apt }, icon('info'), h('span', 'Установка заработает на сервере после обновления Workspace (install.sh ставит службу workspace-apt). Искать можно уже сейчас.'));
     const el = h('div.ds',
-      h('div.ds-head', h('div.ds-hero', icon('package'), h('div', h('b', 'Магазин программ'), h('span', 'Пакеты apt твоего сервера. Установка — с кодом 2FA, дальше 10 минут без кода.'))),
+      h('div.ds-head', h('div.ds-hero', icon('package'), h('div', h('b', 'Магазин программ'), h('span', 'Flathub и apt твоего сервера — тысячи программ. Установка — с кодом 2FA, дальше 10 минут без кода.'))),
         h('form.ds-search', { onsubmit: (e) => { e.preventDefault(); search(); } }, inp, h('button.btn', { type: 'submit' }, icon('search'), 'Найти')),
         h('div.row.ds-tabs', h('div.seg', h('button.on', { type: 'button', onclick: (e) => { setView('featured', e.currentTarget); } }, 'Витрина'), h('button', { type: 'button', onclick: (e) => setView('installed', e.currentTarget) }, 'Установленные')),
-          h('div.spacer'), h('button.btn.sm.ghost', { type: 'button', title: 'apt-get update', onclick: () => doApt('update', []) }, icon('refresh'), 'Обновить списки'))),
+          h('div.spacer'), h('button.btn.sm.ghost', { type: 'button', title: 'apt-get upgrade и flatpak update', onclick: () => doApt('upgrade', []) }, icon('refresh'), 'Обновить всё'))),
       note, jobBox, list);
     S.el = el; S.list = list; S.jobBox = jobBox; S.inp = inp;
     function setView(v, btn) { S.view = v; S.results = null; inp.value = ''; btn.parentNode.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn)); paint(); }
@@ -521,7 +521,7 @@
       const q = inp.value.trim();
       if (!q) { S.results = null; paint(); return; }
       list.replaceChildren(h('div.ds-empty', h('span.spin'), 'Ищу…'));
-      try { S.results = (await api.get('desktop/apt/search?q=' + encodeURIComponent(q))).items; } catch (e) { list.replaceChildren(h('div.ds-empty', icon('alert'), e.message)); return; }
+      try { const r = await api.get('desktop/apt/search?q=' + encodeURIComponent(q)); S.results = r.items; S.noFlathub = r.flathub === false; } catch (e) { list.replaceChildren(h('div.ds-empty', icon('alert'), e.message)); return; }
       paint();
     }
     S.refresh = async () => {
@@ -533,16 +533,32 @@
       const f = S.featured && S.featured.find((y) => y.pkg === x.pkg);
       const run = x.run || (f && f.run);
       const busy = D.job && D.job.busy;
+      const gui = x.gui || (f && f.gui), src = x.src || (f && f.src) || 'apt', id = x.pkg.replace(/^flathub:/, '');
+      const shown = x.name || id;
       return h('div.ds-item', { onclick: (e) => { if (!e.target.closest('button')) details(x.pkg); } },
-        h('div.ds-ic', (x.name || x.pkg).slice(0, 1).toUpperCase()),
-        h('div.grow', h('div.row', h('b', x.name || x.pkg), x.name && x.name !== x.pkg ? h('code.faint', x.pkg) : null, x.installed ? h('span.badge.ok', '✓ ' + x.installed.split(/[-+~]/)[0]) : null),
+        x.icon ? h('img.ds-ic.img', { src: x.icon, alt: '', loading: 'lazy' }) : h('div.ds-ic', shown.slice(0, 1).toUpperCase()),
+        h('div.grow', h('div.row', h('b', shown), shown !== id ? h('code.faint', id) : null, src !== 'apt' ? h('span.badge.ds-src', src === 'flathub' ? 'Flathub' : src) : null,
+          x.installed ? h('span.badge.ok', '✓ ' + String(x.installed).split(/[-+~]/)[0]) : null),
           h('span.ds-d', x.d || '')),
-        x.installed ? [run ? h('button.btn.sm', { type: 'button', onclick: () => openWin(x.gui || (f && f.gui) ? 'gui' : 'term', { run, title: x.name || x.pkg }) }, icon('play'), 'Открыть') : null,
-          x.protected ? null : h('button.btn.sm.ghost', { type: 'button', disabled: busy, title: 'Удалить', 'aria-label': 'Удалить ' + x.pkg, onclick: () => doApt('remove', [x.pkg]) }, icon('trash'))]
-          : h('button.btn.sm.primary', { type: 'button', disabled: busy, onclick: () => doApt('install', (f && f.pkgs) || [x.pkg]) }, icon('download'), x.base ? 'Включить графику' : 'Установить'));
+        x.installed ? [run ? h('button.btn.sm', { type: 'button', onclick: () => openWin(gui ? 'gui' : 'term', { run, title: shown }) }, icon('play'), 'Открыть') : null,
+          src === 'Discord' ? h('button.btn.sm.ghost', { type: 'button', disabled: busy, title: 'Скачать свежий Discord', 'aria-label': 'Обновить ' + shown, onclick: () => doApt('install', [x.pkg]) }, icon('refresh')) : null,
+          x.protected ? null : h('button.btn.sm.ghost', { type: 'button', disabled: busy, title: 'Удалить', 'aria-label': 'Удалить ' + shown, onclick: () => doApt('remove', [x.pkg]) }, icon('trash'))]
+          : h('button.btn.sm.primary', { type: 'button', disabled: busy, onclick: () => doApt('install', withBase((f && f.pkgs) || [x.pkg], gui && !x.base)) }, icon('download'), x.base ? 'Включить графику' : 'Установить'));
+    }
+    /** программе с окнами нужна «Графика: основа» — если её ещё нет, ставим вместе */
+    function withBase(pkgs, gui) {
+      const base = S.featured && S.featured.find((y) => y.base);
+      return gui && base && !base.installed ? [...base.pkgs, ...pkgs] : pkgs;
     }
     function paint() {
-      if (S.results) { list.replaceChildren(...(S.results.length ? S.results.map(item) : [h('div.ds-empty', 'В apt ничего не нашлось')])); return; }
+      if (S.results) {
+        const fl = S.results.filter((x) => x.src === 'flathub'), ap = S.results.filter((x) => x.src !== 'flathub');
+        list.replaceChildren(...(S.results.length ? [
+          fl.length ? h('div.ds-cat', 'Flathub — программы с окнами') : null, ...fl.map(item),
+          ap.length ? h('div.ds-cat', 'apt — пакеты Ubuntu') : null, ...ap.map(item)].filter(Boolean) : [h('div.ds-empty', 'Ничего не нашлось ни во Flathub, ни в apt')]),
+          S.noFlathub ? h('p.ds-gnote', 'Flathub сейчас не ответил — показаны только пакеты apt.') : null);
+        return;
+      }
       if (!S.featured) { list.replaceChildren(h('div.ds-empty', h('span.spin'), 'Загружаю витрину…')); return; }
       const src = S.view === 'installed' ? S.featured.filter((x) => x.installed) : S.featured;
       if (!src.length) { list.replaceChildren(h('div.ds-empty', 'Из витрины пока ничего не установлено. Найди что угодно в apt через поиск.')); return; }
@@ -555,17 +571,21 @@
     S.paint = paint;
     async function details(pkg) {
       let x; try { x = await api.get('desktop/apt/show?pkg=' + encodeURIComponent(pkg)); } catch (e) { W.toast(e.message, 'bad'); return; }
-      const size = x.size > 1 << 20 ? (x.size / (1 << 20)).toFixed(1) + ' МБ' : Math.round(x.size / 1024) + ' КБ';
-      W.sheet({ title: x.pkg, wide: true, body: [
-        h('p', h('b', x.summary)),
-        h('div.ds-meta', h('span', 'Версия ', h('b', x.version)), h('span', 'Размер ', h('b', size)), x.section ? h('span', 'Раздел ', h('b', x.section)) : null, x.installed ? h('span.badge.ok', 'установлено') : null),
+      const f = S.featured && S.featured.find((y) => y.pkg === pkg);
+      const size = !x.size ? null : x.size > 1 << 20 ? (x.size / (1 << 20)).toFixed(1) + ' МБ' : Math.round(x.size / 1024) + ' КБ';
+      const title = (f && f.name) || pkg.replace(/^flathub:/, '');
+      x.gui = x.gui || (f && f.gui);
+      W.sheet({ title, wide: true, body: [
+        h('div.row', x.icon ? h('img.ds-ic.img', { src: x.icon, alt: '' }) : null, h('p', h('b', x.summary))),
+        h('div.ds-meta', x.version ? h('span', 'Версия ', h('b', x.version)) : null, size ? h('span', 'Размер ', h('b', size)) : null, x.section ? h('span', 'Раздел ', h('b', x.section)) : null,
+          x.dev ? h('span', 'Автор ', h('b', x.dev)) : null, h('span', 'Источник ', h('b', x.src === 'flathub' ? 'Flathub' : x.src || 'apt')), x.installed ? h('span.badge.ok', 'установлено') : null),
         x.description ? h('pre.ds-desc', x.description) : null,
         x.depends.length ? h('p.muted.small', 'Зависит от: ' + x.depends.join(', ')) : null,
         x.homepage ? h('p.small', h('a', { href: x.homepage, target: '_blank', rel: 'noopener noreferrer' }, x.homepage)) : null,
         x.protected ? h('p.muted.small', icon('shield'), ' Нужен серверу — удалить отсюда нельзя.') : null],
       actions: [{ label: 'Закрыть', kind: 'ghost' },
-        x.installed ? (x.protected ? null : { label: 'Удалить', kind: 'danger', icon: 'trash', onClick: (c) => { c(); doApt('remove', [x.pkg]); } }) : { label: 'Установить', kind: 'primary', icon: 'download', onClick: (c) => { c(); doApt('install', [x.pkg]); } },
-        x.installed && x.run ? { label: 'Открыть', icon: 'play', onClick: (c) => { c(); openWin(x.gui ? 'gui' : 'term', { run: x.run, title: x.pkg }); } } : null].filter(Boolean) });
+        x.installed ? (x.protected ? null : { label: 'Удалить', kind: 'danger', icon: 'trash', onClick: (c) => { c(); doApt('remove', [x.pkg]); } }) : { label: 'Установить', kind: 'primary', icon: 'download', onClick: (c) => { c(); doApt('install', withBase([x.pkg], x.gui)); } },
+        x.installed && x.run ? { label: 'Открыть', icon: 'play', onClick: (c) => { c(); openWin(x.gui ? 'gui' : 'term', { run: x.run, title }); } } : null].filter(Boolean) });
     }
     S.refresh();
     if (D.job && D.job.busy) paintJob();
@@ -582,9 +602,12 @@
       setTimeout(() => inp.focus(), 80);
     });
   }
+  /** имя для людей: из витрины или id без «flathub:» */
+  function pkgName(p) { const f = D.store && D.store.featured && D.store.featured.find((y) => y.pkg === p); return f ? f.name : String(p).replace(/^flathub:/, ''); }
   async function doApt(action, pkgs) {
-    const what = action === 'update' ? 'Обновить списки пакетов (apt-get update)' : (action === 'remove' ? 'Удалить: ' : 'Установить: ') + pkgs.join(', ');
-    if (action === 'remove' && !(await W.confirm('Удалить ' + pkgs.join(', ') + '?', 'apt-get remove — настройки программы останутся.', 'Удалить', true))) return;
+    const names = pkgs.map(pkgName).join(', ');
+    const what = action === 'update' ? 'Обновить списки пакетов (apt-get update)' : action === 'upgrade' ? 'Обновить все программы (apt и Flathub)' : (action === 'remove' ? 'Удалить: ' : 'Установить: ') + names;
+    if (action === 'remove' && !(await W.confirm('Удалить ' + names + '?', 'Настройки программы останутся.', 'Удалить', true))) return;
     let code;
     if (D.sudo - (Date.now() - D.sudoAt) <= 5000) { code = await askCode(what); if (!code) return; }
     let r;
@@ -625,7 +648,7 @@
     if (!pre || S.jobBox.dataset.id !== j.id) {
       S.jobBox.dataset.id = j.id;
       pre = h('pre.ds-log');
-      S.jobBox.replaceChildren(h('div.row', j.busy ? h('span.spin') : icon(j.state === 'done' ? 'check' : 'alert'), h('b.grow.ellipsis', (j.action === 'remove' ? 'Удаление ' : j.action === 'update' ? 'Обновление списков ' : 'Установка ') + j.pkgs.join(', ')), h('span.ds-st'),
+      S.jobBox.replaceChildren(h('div.row', j.busy ? h('span.spin') : icon(j.state === 'done' ? 'check' : 'alert'), h('b.grow.ellipsis', (j.action === 'remove' ? 'Удаление ' : j.action === 'update' ? 'Обновление списков ' : j.action === 'upgrade' ? 'Обновление всех программ' : 'Установка ') + j.pkgs.map(pkgName).join(', ')), h('span.ds-st'),
         h('button.icon-btn.sm', { type: 'button', 'aria-label': 'Скрыть журнал', onclick: () => { S.jobBox.hidden = true; } }, icon('x'))), pre);
     }
     S.jobBox.querySelector('.ds-st').textContent = st;

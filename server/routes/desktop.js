@@ -15,6 +15,7 @@ export function registerDesktop(r) {
   r.get('/api/desktop/apt/featured', () => D.featured());
   r.get('/api/desktop/apt/search', (ctx) => D.search(ctx.query.get('q')));
   r.get('/api/desktop/apt/show', (ctx) => D.show(String(ctx.query.get('pkg') || '')));
+  r.get('/api/desktop/icon', (ctx) => D.icon(ctx));
   r.get('/api/desktop/apt/job', (ctx) => ({ ...D.status(ctx.query.get('from')), sudo: D.sudoLeft(ctx) }));
   r.post('/api/desktop/apt', (ctx) => D.start(ctx, ctx.body || {}));
   // графические программы: есть ли noVNC (рисует их в браузере) и открытые программы
