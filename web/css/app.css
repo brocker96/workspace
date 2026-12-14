@@ -895,8 +895,8 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
 .c-fic.lang-sh, .c-fic.lang-conf, .c-fic.lang-yaml, .c-fic.lang-toml, .c-fic.lang-ini { color: #86efac; background: rgba(74, 222, 128, .12); }
 .c-fic.lang-php, .c-fic.lang-cs, .c-fic.lang-java { color: #a78bfa; background: rgba(167, 139, 250, .14); }
 .c-fic.lang-ruby, .c-fic.lang-sql { color: #f87171; background: rgba(248, 113, 113, .13); }
-.c-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 10px; position: relative; }
-.c-side { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: 4px; border: 1px solid var(--line); background: rgba(15, 15, 16, .72); backdrop-filter: blur(14px); }
+.c-body { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; position: relative; }
+.c-side { width: 280px; min-width: 180px; max-width: 600px; resize: horizontal; display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: 4px; border: 1px solid var(--line); background: rgba(15, 15, 16, .72); backdrop-filter: blur(14px); }
 .c-scrim { display: none; }
 .c-seg { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); flex: none; }
 .c-seg button { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
@@ -1032,7 +1032,7 @@ textarea.f-key { height: auto; min-height: 110px; padding: 10px 12px; font: 12px
   .c-proj { max-width: 130px; height: 34px; }
   .c-tab { height: 34px; max-width: 150px; }
   .c-body { grid-template-columns: minmax(0, 1fr); }
-  .c-side { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(86vw, 330px); transform: translateX(-108%); transition: transform .22s ease; background: rgba(15, 15, 16, .97); }
+  .c-side { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(86vw, 330px); max-width: none; resize: none; transform: translateX(-108%); transition: transform .22s ease; background: rgba(15, 15, 16, .97); }
   .c-side.open { transform: none; box-shadow: 20px 0 50px rgba(0, 0, 0, .5); }
   .c-side.open + .c-scrim { display: block; position: absolute; inset: 0; z-index: 19; background: rgba(7, 7, 8, .5); border-radius: 3px; }
   .c-main { border-radius: 3px; }
